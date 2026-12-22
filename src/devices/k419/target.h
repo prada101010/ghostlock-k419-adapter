@@ -105,7 +105,7 @@
 #define WAITER_LOCK_OFF           0x38
 #define WAITER_WAKE_STATE_OFF     0x50
 #define WAITER_PRIO_OFF           0x40
-#define WAITER_DEADLINE_OFF       0x44
+#define WAITER_DEADLINE_OFF       0x48
 #define WAITER_WW_CTX_OFF         0x48
 
 #define FAKE_WAITER_TREE_PRIO_OFF         0x18
