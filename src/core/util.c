@@ -474,7 +474,7 @@ static void perf_scan_mm_samples(const unsigned char *ring, size_t ring_sz,
           st->dbg_abi[st->window - 1] = vals[1];
           st->dbg_mm[st->window - 1] = mm;
         }
-        if ((mm & 7) == 0 && is_direct_ptr(mm)) {
+        if ((mm & 7) == 0 && (mm >> 40) == 0xffffffULL) {
           st->ptr++;
           int i;
           for (i = 0; i < *nc; i++) {
