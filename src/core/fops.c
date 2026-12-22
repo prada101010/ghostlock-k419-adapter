@@ -309,7 +309,7 @@ void do_pselect_fake_lock_route(void) {
         cfi_last_errno = 0;
         route_verified = 1;
         if (active_offsets && active_offsets->off_system_unbound_wq &&
-            !root_child_done) {
+            active_offsets->off_ashmem_misc_fops && !root_child_done) {
           try_cfi_stage();
         }
       } else if (try_cfi_stage()) {
