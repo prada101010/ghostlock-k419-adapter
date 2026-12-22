@@ -426,6 +426,9 @@ struct perf_mm_stats {
   unsigned int window;
   unsigned int ptr;
   uintptr_t first_ip;
+  uintptr_t dbg_ip[4];
+  uintptr_t dbg_mm[4];
+  uint64_t dbg_abi[4];
 };
 
 static int perf_ip_in_munmap_x22(uintptr_t ip) {
@@ -466,6 +469,11 @@ static void perf_scan_mm_samples(const unsigned char *ring, size_t ring_sz,
       if (!st->first_ip) st->first_ip = ip;
       if (perf_ip_in_munmap_x22(ip)) {
         st->window++;
+        if (st->window <= 4) {
+          st->dbg_ip[st->window - 1] = ip;
+          st->dbg_abi[st->window - 1] = vals[1];
+          st->dbg_mm[st->window - 1] = mm;
+        }
         if ((mm & 7) == 0 && is_direct_ptr(mm)) {
           st->ptr++;
           int i;
@@ -564,6 +572,11 @@ static uintptr_t leak_mm_via_perf(void) {
                  "first_ip=%016zx\n",
                  st.samples, st.window, st.ptr,
                  best >= 0 ? cands[best].votes : 0, st.first_ip);
+      for (unsigned int di = 0; di < st.window && di < 4; di++) {
+        pr_warning("perf mm sample%d ip=%016zx abi=%llu x22=%016zx\n", di,
+                   st.dbg_ip[di], (unsigned long long)st.dbg_abi[di],
+                   st.dbg_mm[di]);
+      }
     }
   }
 
