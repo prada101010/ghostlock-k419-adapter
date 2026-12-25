@@ -1068,16 +1068,40 @@ static void child_main(struct child_pipes *p) {
     syscall(SYS_setresgid, 0, 0, 0);
     syscall(SYS_setresuid, 0, 0, 0);
 
-    /* init_cred carries the kernel SID.  System services (property_service,
-     * init ctl) are not reachable from that domain, so try a userspace root
+    /* init_cred carries the kernel SID.  Property service, servicemanager and
+     * init ctl all refuse callers from that domain, so move to a userspace
      * domain before exec'ing the shell.  SELinux is permissive here. */
-    static const char *ctxs[] = { "u:r:su:s0", "u:r:shell:s0", "u:r:init:s0" };
+    static const char *ctxs[] = {
+      "u:r:shell:s0", "u:r:su:s0", "u:r:init:s0",
+      "u:r:system_server:s0", "u:r:magisk:s0", "u:r:ksu:s0"
+    };
+    int got_ctx = 0;
     for (size_t i = 0; i < sizeof(ctxs) / sizeof(ctxs[0]); i++) {
       int cf = open("/proc/self/attr/current", O_WRONLY);
       if (cf < 0) break;
       ssize_t w = write(cf, ctxs[i], strlen(ctxs[i]));
+      int we = errno;
       close(cf);
-      if (w == (ssize_t)strlen(ctxs[i])) break;
+      char now[128] = "?";
+      read_first_line("/proc/self/attr/current", now, sizeof(now));
+      pr_info("[ctx] current %s write=%zd errno=%d now=%s\n",
+              ctxs[i], w, w < 0 ? we : 0, now);
+      if (w == (ssize_t)strlen(ctxs[i]) && !strstr(now, "kernel")) {
+        got_ctx = 1;
+        break;
+      }
+    }
+    if (!got_ctx) {
+      /* Unknown-context fallback: setprocattr("exec") may force a SID and let
+       * the following execve carry it. */
+      int ef = open("/proc/self/attr/exec", O_WRONLY);
+      if (ef >= 0) {
+        ssize_t w = write(ef, "u:r:shell:s0", 12);
+        pr_info("[ctx] exec u:r:shell:s0 write=%zd errno=%d\n", w, w < 0 ? errno : 0);
+        close(ef);
+      } else {
+        pr_warning("[ctx] open attr/exec failed errno=%d\n", errno);
+      }
     }
 
     int efd = open("/sys/fs/selinux/enforce", O_WRONLY);
