@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      The activity is only a host for the dialog and draws nothing itself.
+
+      History of what broke here, so it does not get "fixed" back:
+      - Theme.Translucent.NoTitleBar painted a black band behind the status bar
+        (a full-screen translucent window makes the system dim the bar).
+      - windowIsTranslucent=false with a transparent background let the status
+        bar render normally, but left the whole desktop black, because the
+        activity became an opaque full-screen window with no content.
+      - The combination that works: translucent so the launcher stays visible
+        behind, with the window background transparent, and the dialog doing its
+        own dimming. windowIsFloating keeps the window from spanning the status
+        bar, which is what caused the dimming in the first place.
+    -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

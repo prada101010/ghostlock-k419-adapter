@@ -12,6 +12,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
       - name: Setup Android NDK
         id: setup-ndk
         run: |
@@ -50,12 +62,17 @@ jobs:
           ls -lh lkm/sukisu/kernelsu-k419.ko
           strings lkm/sukisu/kernelsu-k419.ko | grep '^vermagic='
 
+      - name: Build companion Android APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+
       - name: Package artifacts
         run: |
           mkdir -p dist
           cp ghostlock dist/
           cp lkm/sukisu/kernelsu-k419.ko dist/
           cp tools/ksu-setup.sh dist/
+          cp android/app/build/outputs/apk/release/app-release.apk dist/ghostlock-k419.apk
           chmod 755 dist/ghostlock dist/ksu-setup.sh
           sha256sum dist/*
           ls -lh dist/

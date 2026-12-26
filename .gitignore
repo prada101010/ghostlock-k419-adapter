@@ -1,6 +1,6 @@
 *.o
 *.exe
-ghostlock
+/ghostlock
 ace6t_exploit
 
 .tmp/
