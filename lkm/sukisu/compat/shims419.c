@@ -469,31 +469,6 @@ rwlock_t *ksu_tasklist_lock(void)
 	return ksu_tasklist_lock_ptr;
 }
 
-/*
- * strscpy_pad() is declared in this kernel's <linux/string.h> but the tree it
- * was built from has no definition (lib/string.c exports only strscpy), so
- * provide the 5.x-compatible implementation; a local definition shadows the
- * kernel's if it happens to exist.
- */
-ssize_t strscpy_pad(char *dest, const char *src, size_t count)
-{
-	ssize_t ret;
-	size_t written;
-
-	if (unlikely(!count))
-		return -E2BIG;
-
-	ret = strscpy(dest, src, count);
-	if (ret < 0)
-		return ret;
-
-	written = (size_t)ret + 1; /* strscpy() wrote the NUL as well */
-	if (written < count)
-		memset(dest + written, 0, count - written);
-
-	return ret;
-}
-
 /* ------------------------------------------------------------ tracepoints */
 
 /*
