@@ -23,6 +23,7 @@ OFFSETS_ENTRY("4.19.152-perf+",
   .off_root_task_group=0x273ADC0,
   .off_selinux_enforcing=0x28C7001,  /* selinux_state.enforcing */
   .off_kptr_restrict=0x240B750,
+  .off_sig_enforce=0x242A460,  /* sig_enforce */
   .off_selinux_blob_sizes=0,
   .off_security_hook_heads=0x20488F8,
   .off_kmalloc_caches=0x20483F8,

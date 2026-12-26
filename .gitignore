@@ -2,3 +2,8 @@
 *.exe
 ghostlock
 ace6t_exploit
+
+.tmp/
+dist/
+lkm/sukisu/out/
+lkm/sukisu/kernelsu-k419.ko

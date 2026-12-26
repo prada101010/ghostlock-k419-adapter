@@ -14,6 +14,7 @@ struct kernel_offsets {
   uint64_t kernel_phys_load;
   uint64_t off_init_task, off_init_cred, off_init_uts_ns, off_empty_zero_page;
   uint64_t off_root_task_group, off_selinux_enforcing, off_kptr_restrict;
+  uint64_t off_sig_enforce;  /* image addr of sig_enforce, 0 = not targeted */
   uint64_t off_selinux_blob_sizes, off_security_hook_heads, off_kmalloc_caches;
   uint64_t off_anon_pipe_buf_ops, off_ashmem_misc_fops, off_ashmem_fops;
   uint64_t off_ashmem_ioctl, off_ashmem_compat_ioctl, off_ashmem_mmap;
