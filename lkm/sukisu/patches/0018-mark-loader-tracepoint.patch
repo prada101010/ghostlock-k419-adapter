@@ -1,0 +1,25 @@
+4.19: mark the late-load caller for syscall hooks even if ksu domain transition fails
+--- a/core/init.c
++++ b/core/init.c
+@@ -14,6 +14,7 @@
+ #include "manager/manager_observer.h"
+ #include "manager/throne_tracker.h"
+ #include "hook/syscall_hook_manager.h"
++#include "hook/tp_marker.h"
+ #include "hook/lsm_hook.h"
+ #include "runtime/ksud.h"
+ #include "runtime/ksud_boot.h"
+@@ -203,6 +204,13 @@
+         ksu_dynamic_manager_load();
+ 
+         ksu_syscall_hook_manager_init();
++        /*
++         * The 4.19 exploit runs as uid 0 in shell context until the policy
++         * above defines u:r:ksu:s0. Mark the loader explicitly so its forked
++         * children (ksu-setup, ksud) inherit the syscall tracepoint flag even
++         * if that transition failed.
++         */
++        ksu_set_task_tracepoint_flag(current);
+ 
+         ksu_throne_tracker_init();
+         ksu_observer_init();

@@ -4,11 +4,15 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.RemoteException;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.view.View;
 import android.widget.Button;
@@ -80,7 +84,7 @@ public class RunActivity extends AppCompatActivity {
         Shizuku.addBinderDeadListener(onBinderDead);
         Shizuku.addRequestPermissionResultListener(onPermissionResult);
 
-        appendLog("Ready. Press \"Run exploit\".");
+        appendLine("Ready. Press \"Run exploit\".");
     }
 
     @Override
@@ -105,13 +109,25 @@ public class RunActivity extends AppCompatActivity {
         stopButton.setEnabled(isRunning);
     }
 
-    private void appendLog(String msg) {
+    private void appendLine(String msg) {
         if (msg == null || msg.isEmpty()) return;
         synchronized (logLock) {
-            fullLog.append(msg);
-            if (msg.charAt(msg.length() - 1) != '\n') fullLog.append('\n');
+            if (fullLog.length() > 0 && fullLog.charAt(fullLog.length() - 1) != '\n') {
+                fullLog.append('\n');
+            }
+            fullLog.append(msg).append('\n');
         }
-        Log.i(TAG, msg.trim());
+        Log.i(TAG, msg);
+        ui.post(this::renderLog);
+    }
+
+    // Raw stream chunks must be appended verbatim: an ANSI escape or a line
+    // can be split across two poll() reads.
+    private void appendChunk(String chunk) {
+        if (chunk == null || chunk.isEmpty()) return;
+        synchronized (logLock) {
+            fullLog.append(chunk);
+        }
         ui.post(this::renderLog);
     }
 
@@ -120,8 +136,110 @@ public class RunActivity extends AppCompatActivity {
         synchronized (logLock) {
             text = fullLog.toString();
         }
-        logView.setText(text);
+        boolean dark = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        logView.setText(renderAnsi(text, dark));
         logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private static final int[] PALETTE_LIGHT = {
+            0xFF343A40, // black
+            0xFFC92A2A, // red
+            0xFF2B8A3E, // green
+            0xFFAD5F00, // yellow
+            0xFF1864AB, // blue
+            0xFF862E9C, // magenta
+            0xFF0B7285, // cyan
+            0xFF495057, // white
+    };
+
+    private static final int[] PALETTE_DARK = {
+            0xFFADB5BD, // black
+            0xFFFF6B6B, // red
+            0xFF69DB7C, // green
+            0xFFFFD43B, // yellow
+            0xFF74C0FC, // blue
+            0xFFDA77F2, // magenta
+            0xFF66D9E8, // cyan
+            0xFFF1F3F5, // white
+    };
+
+    private static CharSequence renderAnsi(String raw, boolean dark) {
+        int[] palette = dark ? PALETTE_DARK : PALETTE_LIGHT;
+        SpannableStringBuilder out = new SpannableStringBuilder();
+        StringBuilder run = new StringBuilder();
+        int color = -1;
+
+        int i = 0;
+        int n = raw.length();
+        while (i < n) {
+            char c = raw.charAt(i);
+            if (c == 0x1b && i + 1 < n && raw.charAt(i + 1) == '[') {
+                int j = i + 2;
+                while (j < n && raw.charAt(j) >= 0x30 && raw.charAt(j) <= 0x3f) j++;
+                while (j < n && raw.charAt(j) >= 0x20 && raw.charAt(j) <= 0x2f) j++;
+                if (j >= n) break; // incomplete escape; wait for the next chunk
+                char cmd = raw.charAt(j);
+                if (cmd < 0x40 || cmd > 0x7e) {
+                    i = j + 1;
+                    continue;
+                }
+                if (cmd == 'm') {
+                    flushRun(out, run, color);
+                    color = applySgr(raw.substring(i + 2, j), color, palette);
+                }
+                i = j + 1;
+                continue;
+            }
+            if (c != '\r') run.append(c);
+            i++;
+        }
+        flushRun(out, run, color);
+        return out;
+    }
+
+    private static void flushRun(SpannableStringBuilder out, StringBuilder run, int color) {
+        if (run.length() == 0) return;
+        int start = out.length();
+        out.append(run);
+        if (color != -1) {
+            out.setSpan(new ForegroundColorSpan(color), start, out.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        run.setLength(0);
+    }
+
+    private static int applySgr(String params, int current, int[] palette) {
+        if (params.isEmpty()) return -1;
+        String[] parts = params.split(";");
+        int color = current;
+        for (int i = 0; i < parts.length; i++) {
+            int code;
+            try {
+                code = parts[i].isEmpty() ? 0 : Integer.parseInt(parts[i]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (code == 0) {
+                color = -1;
+            } else if (code == 39) {
+                color = -1;
+            } else if (code >= 30 && code <= 37) {
+                color = palette[code - 30];
+            } else if (code >= 90 && code <= 97) {
+                color = palette[code - 90];
+            } else if (code == 38 && i + 2 < parts.length && "5".equals(parts[i + 1])) {
+                // 256-colour foreground: approximate with the nearest base colour.
+                try {
+                    int idx = Integer.parseInt(parts[i + 2]);
+                    if (idx >= 0 && idx < 8) color = palette[idx];
+                    else if (idx >= 8 && idx < 16) color = palette[idx - 8];
+                } catch (NumberFormatException ignored) {
+                }
+                i += 2;
+            }
+        }
+        return color;
     }
 
     // ------------------------------------------------------------------ shizuku
@@ -132,7 +250,7 @@ public class RunActivity extends AppCompatActivity {
         setRunningUi(true);
         try {
             if (!Shizuku.pingBinder()) {
-                appendLog("Shizuku is not running. Opening Shizuku...");
+                appendLine("Shizuku is not running. Opening Shizuku...");
                 openShizuku();
                 return;
             }
@@ -146,7 +264,7 @@ public class RunActivity extends AppCompatActivity {
         if (!running.get()) return;
         stopRequested.set(true);
         stopButton.setEnabled(false);
-        appendLog("Stopping...");
+        appendLine("Stopping...");
         GhostLockService.Proxy svc = service;
         if (svc == null) {
             finishRun("Stopped.");
@@ -156,7 +274,7 @@ public class RunActivity extends AppCompatActivity {
             try {
                 svc.stop();
             } catch (Throwable t) {
-                appendLog("Stop failed: " + t);
+                appendLine("Stop failed: " + t);
             }
         }, "ghostlock-stop").start();
     }
@@ -167,7 +285,7 @@ public class RunActivity extends AppCompatActivity {
                     .setComponent(new ComponentName(SHIZUKU_PKG, SHIZUKU_ACTIVITY))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Throwable t) {
-            appendLog("Shizuku is not installed or could not be opened.");
+            appendLine("Shizuku is not installed or could not be opened.");
         }
     }
 
@@ -176,7 +294,7 @@ public class RunActivity extends AppCompatActivity {
     };
 
     private final Shizuku.OnBinderDeadListener onBinderDead = () -> {
-        appendLog("Shizuku disconnected.");
+        appendLine("Shizuku disconnected.");
         service = null;
     };
 
@@ -204,7 +322,7 @@ public class RunActivity extends AppCompatActivity {
                 openShizuku();
                 return;
             }
-            appendLog("Requesting Shizuku permission...");
+            appendLine("Requesting Shizuku permission...");
             Shizuku.requestPermission(REQ_PERMISSION);
         } catch (Throwable t) {
             finishRun("Could not check Shizuku permission: " + t);
@@ -239,7 +357,7 @@ public class RunActivity extends AppCompatActivity {
 
     private boolean bindService() {
         for (int attempt = 1; attempt <= 3 && service == null; attempt++) {
-            if (attempt > 1) appendLog("Retrying the shell service (attempt " + attempt + ")...");
+            if (attempt > 1) appendLine("Retrying the shell service (attempt " + attempt + ")...");
             try {
                 Shizuku.bindUserService(userServiceArgs(), connection);
                 serviceBound = true;
@@ -283,12 +401,12 @@ public class RunActivity extends AppCompatActivity {
         wantRun = false;
         running.set(false);
         ui.post(() -> setRunningUi(false));
-        if (message != null) appendLog(message);
+        if (message != null) appendLine(message);
     }
 
     private void runExploit() {
         try {
-            appendLog("Running GhostLock...");
+            appendLine("Running GhostLock...");
             if (!bindService()) {
                 finishRun("Could not connect to the Shizuku shell service.");
                 return;
@@ -314,7 +432,7 @@ public class RunActivity extends AppCompatActivity {
                     + STAGE_DIR + "/" + ASSET_KO + " "
                     + STAGE_DIR + "/" + ASSET_SETUP;
 
-            appendLog("Running the exploit...");
+            appendLine("Running the exploit...");
             if (svc.start(cmd) != GhostLockService.OK) {
                 finishRun("A run is already active in the shell service.");
                 return;
@@ -326,7 +444,7 @@ public class RunActivity extends AppCompatActivity {
                 GhostLockService.Poll poll = svc.poll(offset);
                 if (!poll.delta.isEmpty()) {
                     offset += poll.delta.length();
-                    appendLog(poll.delta);
+                    appendChunk(poll.delta);
                 }
                 alive = poll.running;
                 if (alive) Thread.sleep(250L);
@@ -358,7 +476,7 @@ public class RunActivity extends AppCompatActivity {
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             data = out.toByteArray();
         }
-        appendLog("Writing " + name + " (" + data.length + " bytes)");
+        appendLine("Writing " + name + " (" + data.length + " bytes)");
         svc.writeFile(STAGE_DIR + "/" + name, data);
     }
 }

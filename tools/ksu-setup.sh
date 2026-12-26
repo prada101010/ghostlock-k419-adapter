@@ -165,11 +165,8 @@ say "dmesg tail:"
 if [ -w /proc/sys/kernel/dmesg_restrict ]; then
     dr=$(cat /proc/sys/kernel/dmesg_restrict 2>/dev/null)
     echo 0 > /proc/sys/kernel/dmesg_restrict 2>/dev/null
-    # 40 lines, not 12: the late-load init prints welcome / crowning / dispatcher
-    # before the manager starts, and the AVC noise from chmod pushes those out
-    # of a shorter tail - which is exactly the part needed when the manager
-    # opens without root.
-    dmesg 2>/dev/null | grep -iE "KernelSU|ksu" | tail -40
+    # 80 lines of the module's own init trace, without audit noise.
+    dmesg 2>/dev/null | grep -iE "KernelSU|kernelsu|dispatcher|sys_call_table|hook_manager|selinux_state|ksud" | tail -80
     [ -n "$dr" ] && echo "$dr" > /proc/sys/kernel/dmesg_restrict 2>/dev/null
 else
     say "dmesg_restrict is not writable here; kernel log needs a pstore dump"

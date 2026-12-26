@@ -6,7 +6,7 @@ Two buttons: **Run exploit** and **Stop**. Nothing else.
 
 ## Why the log is live
 
-The old build used `sh -c` through Shizuku and waited for the process to exit, so the whole run appeared at once after ~18 seconds. `GhostLockService` now starts the command on a background thread inside the shell process and keeps its output in a buffer. The app polls that buffer every 250 ms and appends whatever is new, so `[stage] trigger`, `child is root`, `init_module ret=0` and the `ksu-setup` lines show up in the order they are printed.
+The old build used `sh -c` through Shizuku and waited for the process to exit, so the whole run appeared at once after ~18 seconds. `GhostLockService` now starts the command on a background thread inside the shell process and keeps its output in a buffer. The app polls that buffer every 250 ms and appends whatever is new, so `[stage] trigger`, `child is root`, `init_module ret=0` and the `ksu-setup` lines show up in the order they are printed. ANSI colour codes from `ghostlock` (`[+]` green, `[*]` yellow, `[!]` red) are rendered in the log view, including sequences split across two reads.
 
 `Stop` kills the exploit process through the service. The credential write happens in a forked child, so killing it before the write is safe; after the write the phone is already rooted and stopping only ends the rest of the sequence.
 

@@ -43,6 +43,7 @@
  *
  * Compiled with the same flags as the rest of the module.
  */
+#include <linux/stddef.h>
 #include <linux/module.h>
 #include <linux/init.h>
 
@@ -50,14 +51,43 @@
 extern int init_module(void);
 extern void cleanup_module(void);
 
-char __this_module_size_check[(sizeof(struct module) == 0x340) ? 1 : -1];
+/*
+ * This device's 4.19.152-perf+ kernel has one extra 8-byte field in struct
+ * module before `param_lock`, so `mod->init` lives at 0x178, not the 0x170
+ * that kheaders.tar.xz's module.h produces.  core_layout is cacheline aligned
+ * to 0x180, which absorbs the difference: name is still at 0x18, and
+ * core_layout / init_layout / exit stay at 0x180 / 0x1d0 / 0x310.
+ *
+ * With the headers' layout the kernel read offset 0x178 as NULL and skipped
+ * kernelsu_init() completely (load_module still returned 0), so no hook and
+ * no domain setup ever ran.  Place the fields at the offsets the running
+ * kernel actually reads, keeping the 0x340-byte section size it expects.
+ */
+struct k419_this_module {
+    char pad_before_name[0x18];
+    char name[MODULE_NAME_LEN];
+    char pad_after_name[0x178 - 0x18 - MODULE_NAME_LEN];
+    int (*init)(void);
+    char pad_after_init[0x310 - 0x180];
+    void (*exit)(void);
+    char pad_tail[0x340 - 0x318];
+};
 
-struct module __this_module
-__attribute__((section(".gnu.linkonce.this_module"), used)) = {
+char __check_name_offset[(offsetof(struct k419_this_module, name) == 0x18) ? 1 : -1];
+char __check_init_offset[(offsetof(struct k419_this_module, init) == 0x178) ? 1 : -1];
+char __check_exit_offset[(offsetof(struct k419_this_module, exit) == 0x310) ? 1 : -1];
+char __check_size[(sizeof(struct k419_this_module) == 0x340) ? 1 : -1];
+
+struct k419_this_module __k419_this_module
+__attribute__((section(".gnu.linkonce.this_module"), used, aligned(64))) = {
 	.name = "kernelsu",
 	.init = init_module,
 	.exit = cleanup_module,
 };
+
+/* Keep the conventional symbol name for THIS_MODULE users; the kernel loader
+ * locates the section itself, not the symbol. */
+extern struct module __this_module __attribute__((alias("__k419_this_module")));
 
 static const char __attribute__((section(".modinfo"), used, aligned(1)))
 modinfo_vermagic[] =
