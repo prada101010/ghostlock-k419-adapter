@@ -867,6 +867,8 @@ static int check_selinux_off(void) {
   return b[0] == '0';
 }
 
+static void slab_drain(void);
+
 /* 0 = enforced, 1 = off/absent, -1 = unreadable */
 static int check_sig_enforce_off(void) {
   int fd = open("/sys/module/module/parameters/sig_enforce", O_RDONLY);
