@@ -1,0 +1,44 @@
+4.19: skip live SELinux policy rewrite and keep enforcing off
+--- a/core/init.c
++++ b/core/init.c
+@@ -190,7 +190,17 @@
+     if (ksu_late_loaded) {
+         pr_info("late load mode, skipping kprobe hooks\n");
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+         apply_kernelsu_rules();
++#else
++        /*
++         * 4.19 has no copy-on-write selinux_policy object. apply_kernelsu_rules()
++         * edits the live policydb and replaces its flex arrays while other CPUs
++         * hold only read_lock, which corrupts policy lookups and panics.
++         * Keep SELinux permissive and skip adding ksu types instead.
++         */
++        pr_info("4.19: skipping live SELinux policy edit; SELinux stays permissive\n");
++#endif
+         cache_sid();
+         setup_ksu_cred();
+ 
+@@ -213,7 +223,6 @@
+         ksu_set_task_tracepoint_flag(current);
+ 
+         ksu_throne_tracker_init();
+-        ksu_observer_init();
+         ksu_file_wrapper_init();
+ 
+         ksu_boot_completed = true;
+@@ -223,10 +232,14 @@
+         ksu_feature_apply_forced();
+         ksu_extension_apply_forced();
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+         if (!getenforce()) {
+             pr_info("Permissive SELinux, enforcing\n");
+             setenforce(true);
+         }
++#else
++        pr_info("4.19: keeping SELinux permissive\n");
++#endif
+ 
+     } else {
+         ksu_syscall_hook_manager_init();

@@ -23,6 +23,13 @@ say() { echo "[ksu-setup $(date +%H:%M:%S)] $*"; }
 
 say "uid=$(id -u) ctx=$(cat /proc/self/attr/current 2>/dev/null) se=$(getenforce 2>/dev/null)"
 
+# Previous-boot panic trace, if pstore kept one.
+for f in /sys/fs/pstore/console-ramoops* /sys/fs/pstore/dmesg-ramoops*; do
+    [ -f "$f" ] || continue
+    say "pstore $(basename "$f") tail:"
+    tail -40 "$f" 2>/dev/null
+done
+
 if ! grep -q '^kernelsu' /proc/modules 2>/dev/null; then
     say "kernelsu module is NOT loaded - nothing to set up"
     exit 1
