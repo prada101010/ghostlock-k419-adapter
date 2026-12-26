@@ -60,6 +60,30 @@ ln -sf "$KSD" /data/adb/ksu/bin/resetprop
 ln -sf "$KSD" /data/adb/ksu/bin/su
 say "ksud: $("$KSD" --version 2>&1 | head -1)"
 
+# Crown the manager explicitly.
+#
+# Late-load init runs track_throne(), which only crowns an APK whose v2
+# certificate matches the size/hash compiled into this .ko, and whose package
+# name is exactly com.sukisu.nova.  When the phone already carries a manager
+# build from a different release - or the packages.list scan misses it - the
+# app opens and every page answers "not installed", because GET_INFO no longer
+# sets KSU_GET_INFO_FLAG_MANAGER for its uid.
+#
+# The dynamic-manager registry exists for exactly this case and does not depend
+# on the compiled-in hash: it records package + uid + the certificate actually
+# installed, and ksu_manager_uid_authorized() then treats that uid as manager.
+# This shell is uid 0, which passes the ioctl's manager_or_root check.
+SIGN=$("$KSD" debug get-sign "$APKP" 2>&1)
+CERT_SIZE=$(echo "$SIGN" | sed -n 's/.*size: \([0-9][0-9]*\).*/\1/p')
+CERT_HASH=$(echo "$SIGN" | sed -n 's/.*hash: \([0-9a-fA-F][0-9a-fA-F]*\).*/\1/p')
+say "installed cert: size=${CERT_SIZE:-?} hash=${CERT_HASH:-?}"
+if [ -n "$CERT_SIZE" ] && [ -n "$CERT_HASH" ]; then
+    say "manager add: $("$KSD" manager add $MGR "$CERT_SIZE" "$CERT_HASH" 2>&1 | tail -1)"
+    say "manager enable: $("$KSD" manager set-enabled true 2>&1 | tail -1)"
+else
+    say "could not read the APK certificate; falling back to the compiled-in hash"
+fi
+
 # Resolution only works once user 0 has left Direct Boot.  Poll instead of
 # assuming: the exploit is usually fired over adb with the phone still locked.
 comp=""
@@ -141,9 +165,19 @@ say "dmesg tail:"
 if [ -w /proc/sys/kernel/dmesg_restrict ]; then
     dr=$(cat /proc/sys/kernel/dmesg_restrict 2>/dev/null)
     echo 0 > /proc/sys/kernel/dmesg_restrict 2>/dev/null
-    dmesg 2>/dev/null | grep -iE "KernelSU|ksu" | tail -12
+    # 40 lines, not 12: the late-load init prints welcome / crowning / dispatcher
+    # before the manager starts, and the AVC noise from chmod pushes those out
+    # of a shorter tail - which is exactly the part needed when the manager
+    # opens without root.
+    dmesg 2>/dev/null | grep -iE "KernelSU|ksu" | tail -40
     [ -n "$dr" ] && echo "$dr" > /proc/sys/kernel/dmesg_restrict 2>/dev/null
 else
     say "dmesg_restrict is not writable here; kernel log needs a pstore dump"
 fi
+
+# Which side of the handshake is missing: the manager only shows root when the
+# kernel flags itself as MANAGER for the manager uid and ksud can reach the
+# driver fd.
+say "ksud info: $("$KSD" debug info 2>&1 | tr '\n' ' ')"
+say "manager appid: $("$KSD" manager list 2>&1 | head -3 | tr '\n' ' ')"
 say "done"
