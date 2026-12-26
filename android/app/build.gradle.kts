@@ -1,20 +1,27 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val repoRoot = rootProject.file("..")
 
 android {
     namespace = "com.ghostlock.k419"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.ghostlock.k419"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {
@@ -30,9 +37,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // Payloads are extracted from APK assets and exec'd, so keep them stored.
+    // Payloads are read from assets and written out; keep them stored.
     androidResources {
         noCompress += listOf("", "ko")
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -60,6 +73,8 @@ tasks.named("preBuild") {
 }
 
 dependencies {
+    implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 }
