@@ -52,8 +52,7 @@ public class RunActivity extends AppCompatActivity {
     private final Object logLock = new Object();
     private final StringBuilder fullLog = new StringBuilder();
 
-    @Volatile
-    private GhostLockService.Proxy service;
+    private volatile GhostLockService.Proxy service;
     private boolean serviceBound;
     private boolean wantRun;
 
@@ -283,7 +282,7 @@ public class RunActivity extends AppCompatActivity {
     private void finishRun(String message) {
         wantRun = false;
         running.set(false);
-        setRunningUi(false);
+        ui.post(() -> setRunningUi(false));
         if (message != null) appendLog(message);
     }
 
