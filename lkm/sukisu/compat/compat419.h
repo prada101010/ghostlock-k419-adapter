@@ -47,6 +47,19 @@
 #include <linux/task_work.h>
 #include <linux/fsnotify_backend.h>
 #include <linux/proc_ns.h>
+#include <linux/string.h>
+
+/* 4.19 has strscpy() but not strscpy_pad() (added in 5.2). */
+static inline ssize_t strscpy_pad(char *dest, const char *src, size_t count)
+{
+	ssize_t len = strscpy(dest, src, count);
+
+	if (count > 0 && len < (ssize_t)count) {
+		size_t start = len < 0 ? strnlen(dest, count) : (size_t)len;
+		memset(dest + start, 0, count - start);
+	}
+	return len;
+}
 
 /* SELinux internals: struct selinux_state and friends are not in kheaders */
 #include "security.h"
