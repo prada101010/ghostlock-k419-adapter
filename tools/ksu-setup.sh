@@ -23,11 +23,11 @@ say() { echo "[ksu-setup $(date +%H:%M:%S)] $*"; }
 
 say "uid=$(id -u) ctx=$(cat /proc/self/attr/current 2>/dev/null) se=$(getenforce 2>/dev/null)"
 
-if ! grep -q '^kernelsu ' /proc/modules 2>/dev/null; then
+if ! grep -q '^kernelsu' /proc/modules 2>/dev/null; then
     say "kernelsu module is NOT loaded - nothing to set up"
     exit 1
 fi
-say "module: $(grep '^kernelsu ' /proc/modules)"
+say "module: $(grep '^kernelsu' /proc/modules | tr '\n' ' ')"
 
 APKP=$(pm path $MGR 2>/dev/null | sed 's/^package://' | head -1)
 if [ -z "$APKP" ]; then

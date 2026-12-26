@@ -414,10 +414,10 @@ public class RunActivity extends AppCompatActivity {
 
             GhostLockService.Proxy svc = requireService();
 
-            if (svc.run("cat /proc/modules 2>/dev/null").contains("kernelsu")) {
+            if (svc.run("cat /proc/modules 2>/dev/null").contains("kernelsu_k419")) {
                 // The module stays loaded until reboot; run the exploit again to
                 // regain root and re-run setup without reloading the module.
-                appendLine("The kernelsu module is already loaded; running the exploit and setup again.");
+                appendLine("The kernelsu_k419 module is already loaded; running the exploit and setup again.");
             }
 
             svc.run("mkdir -p " + STAGE_DIR);
@@ -456,10 +456,10 @@ public class RunActivity extends AppCompatActivity {
                 return;
             }
 
-            boolean loaded = svc.run("cat /proc/modules 2>/dev/null").contains("kernelsu");
+            boolean loaded = svc.run("cat /proc/modules 2>/dev/null").contains("kernelsu_k419");
             finishRun(loaded
-                    ? "Done: the kernelsu module is loaded."
-                    : "The kernelsu module is not loaded. Check the log above.");
+                    ? "Done: the kernelsu_k419 module is loaded."
+                    : "The kernelsu_k419 module is not loaded. Check the log above.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             finishRun("Stopped.");

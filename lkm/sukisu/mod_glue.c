@@ -80,7 +80,7 @@ char __check_size[(sizeof(struct k419_this_module) == 0x340) ? 1 : -1];
 
 struct k419_this_module __k419_this_module
 __attribute__((section(".gnu.linkonce.this_module"), used, aligned(64))) = {
-	.name = "kernelsu",
+	.name = "kernelsu_k419",
 	.init = init_module,
 	.exit = cleanup_module,
 };
@@ -93,7 +93,7 @@ static const char __attribute__((section(".modinfo"), used, aligned(1)))
 modinfo_vermagic[] =
 	"vermagic=4.19.152-perf+ SMP preempt mod_unload modversions aarch64";
 static const char __attribute__((section(".modinfo"), used, aligned(1)))
-modinfo_name[] = "name=kernelsu";
+modinfo_name[] = "name=kernelsu_k419";
 static const char __attribute__((section(".modinfo"), used, aligned(1)))
 modinfo_depends[] = "depends=";
 
