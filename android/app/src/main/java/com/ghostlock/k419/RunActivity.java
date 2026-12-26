@@ -415,8 +415,9 @@ public class RunActivity extends AppCompatActivity {
             GhostLockService.Proxy svc = requireService();
 
             if (svc.run("cat /proc/modules 2>/dev/null").contains("kernelsu")) {
-                finishRun("The kernelsu module is already loaded in this boot.");
-                return;
+                // The module stays loaded until reboot; run the exploit again to
+                // regain root and re-run setup without reloading the module.
+                appendLine("The kernelsu module is already loaded; running the exploit and setup again.");
             }
 
             svc.run("mkdir -p " + STAGE_DIR);

@@ -1106,7 +1106,11 @@ static int run_sukisu_flow(uint64_t kln) {
   int ie = errno;
   free(ko);
   pr_info("[sukisu] init_module(%zu bytes) ret=%ld errno=%d\n", ko_len, ir, ir ? ie : 0);
-  if (ir != 0) {
+  if (ir != 0 && ie == EEXIST) {
+    /* Already loaded in this boot: skip the reload and re-run setup so a
+     * failed manager crown can be retried without rebooting. */
+    pr_info("[sukisu] module already loaded; reusing it\n");
+  } else if (ir != 0) {
     pr_error("[sukisu] module load failed: %s\n", strerror(ie));
     return 1;
   }
