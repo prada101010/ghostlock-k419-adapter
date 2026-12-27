@@ -25,6 +25,7 @@ public class ManagerActivity extends Activity {
     private static final String STAGE = "/data/local/tmp/ghostlock-k419";
     private final Handler main = new Handler(Looper.getMainLooper());
     private TextView output;
+    private TextView prompt;
     private EditText command;
     private volatile GhostLockService.Proxy service;
     private boolean bound;
@@ -59,19 +60,28 @@ public class ManagerActivity extends Activity {
         page.addView(run);
 
         TextView terminalTitle = new TextView(this);
-        terminalTitle.setText("Root terminal (requires an available su command)");
+        terminalTitle.setText("GhostLock shell");
         terminalTitle.setTextSize(18);
         terminalTitle.setPadding(0, dp(12), 0, dp(4));
         page.addView(terminalTitle);
+        LinearLayout commandLine = new LinearLayout(this);
+        prompt = new TextView(this);
+        prompt.setText("$ ");
+        prompt.setTextSize(16);
+        commandLine.addView(prompt, new LinearLayout.LayoutParams(-2, -2));
         command = new EditText(this);
         command.setSingleLine(true);
-        command.setHint("Command, e.g. id");
-        page.addView(command);
+        command.setHint("command");
+        commandLine.addView(command, new LinearLayout.LayoutParams(0, -2, 1));
+        page.addView(commandLine);
         Button execute = new Button(this);
-        execute.setText("Run as root");
+        execute.setText("Execute");
         execute.setOnClickListener(v -> {
             String text = command.getText().toString().trim();
-            if (!text.isEmpty()) withService(() -> runCommand("su -c " + quote(text)));
+            if (!text.isEmpty()) {
+                command.setText("");
+                withService(() -> runCommand(text));
+            }
         });
         page.addView(execute);
 
@@ -100,6 +110,7 @@ public class ManagerActivity extends Activity {
             new Thread(() -> {
                 try {
                     if (service == null) connect();
+                    refreshPrompt();
                     action.run();
                 } catch (Throwable t) {
                     show("Failed: " + t);
@@ -112,7 +123,7 @@ public class ManagerActivity extends Activity {
 
     private void connect() throws Exception {
         ComponentName component = new ComponentName(this, GhostLockService.class);
-        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(false).processNameSuffix("shell").version(1);
+        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(1);
         connection = new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName name, IBinder binder) {
                 service = new GhostLockService.Proxy(binder);
@@ -138,10 +149,18 @@ public class ManagerActivity extends Activity {
                 while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
                 binary = bytes.toByteArray();
             }
-            service.run("mkdir -p " + STAGE);
-            service.writeFile(STAGE + "/ghostlock", binary);
-            service.run("chmod 755 " + STAGE + "/ghostlock");
-            show(service.run(STAGE + "/ghostlock"));
+            service.run("mkdir -p /data/local/tmp/a");
+            service.writeFile("/data/local/tmp/a/e", binary);
+            service.run("chmod 755 /data/local/tmp/a/e");
+            String log = service.run("/data/local/tmp/a/e");
+            try {
+                service.run("__ghostlock_connect_root__");
+                log += "\n[GhostLock root shell ready]\n";
+            } catch (Throwable rootError) {
+                log += "\n[GhostLock finished, root shell unavailable: " + rootError + "]\n";
+            }
+            show(log);
+            refreshPrompt();
         } catch (Throwable t) {
             show("GhostLock failed: " + t);
         }
@@ -152,13 +171,21 @@ public class ManagerActivity extends Activity {
         catch (Throwable t) { show("Command failed: " + t); }
     }
 
-    private static String quote(String value) { return "'" + value.replace("'", "'\\''") + "'"; }
+    private void refreshPrompt() {
+        try {
+            String uid = service.run("id -u").trim();
+            main.post(() -> prompt.setText("0".equals(uid) ? "# " : "$ "));
+        } catch (Throwable ignored) {
+            main.post(() -> prompt.setText("$ "));
+        }
+    }
+
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
     private void show(String text) { main.post(() -> output.setText(text == null || text.isEmpty() ? "(no output)" : text)); }
 
     @Override protected void onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener);
-        if (bound && serviceArgs != null && connection != null) try { Shizuku.unbindUserService(serviceArgs, connection, true); } catch (Throwable ignored) { }
+        if (bound && serviceArgs != null && connection != null) try { Shizuku.unbindUserService(serviceArgs, connection, false); } catch (Throwable ignored) { }
         super.onDestroy();
     }
 }

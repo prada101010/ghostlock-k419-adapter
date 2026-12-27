@@ -7,9 +7,14 @@ import android.os.RemoteException;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
 import java.io.InputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.util.Arrays;
+import java.util.UUID;
 
 /**
  * Runs inside a process spawned by the Shizuku server as shell (uid 2000,
@@ -43,6 +48,8 @@ public class GhostLockService extends Binder {
     private volatile int streamExit = -1;
     private volatile Process streamProcess;
     private FileOutputStream streamFile;
+    private final ShellSession shell = new ShellSession();
+    private volatile RootSession rootShell;
 
     public GhostLockService() {
     }
@@ -142,21 +149,93 @@ public class GhostLockService extends Binder {
     }
 
     private String runCommand(String command) throws Exception {
-        ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
-        pb.redirectErrorStream(true);
-        Process p = pb.start();
+        if ("__ghostlock_connect_root__".equals(command)) {
+            connectRootShell();
+            return rootShell.run("id -u");
+        }
+        RootSession root = rootShell;
+        if (root != null) return root.run(command);
+        return shell.run(command);
+    }
 
-        StringBuilder sb = new StringBuilder();
-        try (InputStream in = p.getInputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                sb.append(new String(buf, 0, n));
+    private void connectRootShell() throws Exception {
+        if (rootShell != null) return;
+        Exception last = null;
+        for (int i = 0; i < 20; i++) {
+            try {
+                rootShell = new RootSession(
+                        "/data/local/tmp/.ghostlock_root.in",
+                        "/data/local/tmp/.ghostlock_root.out");
+                return;
+            } catch (Exception e) {
+                last = e;
+                Thread.sleep(250L);
             }
         }
-        int exit = p.waitFor();
-        if (exit != 0) sb.append("\n[exit ").append(exit).append("]\n");
-        return sb.toString();
+        throw last == null ? new IllegalStateException("root shell is unavailable") : last;
+    }
+
+    private static final class ShellSession {
+        private final Object lock = new Object();
+        private Process process;
+        private OutputStream input;
+        private BufferedReader output;
+
+        ShellSession() {
+            try {
+                start();
+            } catch (Exception ignored) {
+            }
+        }
+
+        private void start() throws Exception {
+            process = new ProcessBuilder("/system/bin/sh")
+                    .redirectErrorStream(true).start();
+            input = process.getOutputStream();
+            output = new BufferedReader(new InputStreamReader(process.getInputStream(), "UTF-8"));
+        }
+
+        String run(String command) throws Exception {
+            synchronized (lock) {
+                if (process == null || !process.isAlive()) start();
+                String marker = "__GHOSTLOCK_DONE_" + UUID.randomUUID().toString().replace("-", "") + "__";
+                input.write((command + "\nprintf '%s\\n' '" + marker + "'\n").getBytes("UTF-8"));
+                input.flush();
+                StringBuilder result = new StringBuilder();
+                String line;
+                while ((line = output.readLine()) != null) {
+                    if (marker.equals(line)) return result.toString();
+                    result.append(line).append('\n');
+                }
+                throw new IllegalStateException("shell session ended");
+            }
+        }
+    }
+
+    private static final class RootSession {
+        private final Object lock = new Object();
+        private final OutputStream input;
+        private final BufferedReader output;
+
+        RootSession(String inputPath, String outputPath) throws Exception {
+            input = new FileOutputStream(inputPath);
+            output = new BufferedReader(new InputStreamReader(new FileInputStream(outputPath), "UTF-8"));
+        }
+
+        String run(String command) throws Exception {
+            synchronized (lock) {
+                String marker = "__GHOSTLOCK_ROOT_DONE_" + UUID.randomUUID().toString().replace("-", "") + "__";
+                input.write((command + "\nprintf '%s\\n' '" + marker + "'\n").getBytes("UTF-8"));
+                input.flush();
+                StringBuilder result = new StringBuilder();
+                String line;
+                while ((line = output.readLine()) != null) {
+                    if (marker.equals(line)) return result.toString();
+                    result.append(line).append('\n');
+                }
+                throw new IllegalStateException("root shell session ended");
+            }
+        }
     }
 
     private int startStream(String command) {
