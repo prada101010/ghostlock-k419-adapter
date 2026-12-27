@@ -12,6 +12,38 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android platform 37.2
+        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Prepare static release signing
+        env:
+          KEYSTORE_B64: ${{ secrets.GHOSTLOCK_RELEASE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.GHOSTLOCK_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.GHOSTLOCK_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.GHOSTLOCK_RELEASE_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_B64"
+          test -n "$STORE_PASSWORD"
+          test -n "$KEY_ALIAS"
+          test -n "$KEY_PASSWORD"
+          echo "$KEYSTORE_B64" | base64 --decode > "$GITHUB_WORKSPACE/ghostlock-release.jks"
+          chmod 600 "$GITHUB_WORKSPACE/ghostlock-release.jks"
+          echo "GHOSTLOCK_RELEASE_KEYSTORE=$GITHUB_WORKSPACE/ghostlock-release.jks" >> "$GITHUB_ENV"
+          echo "GHOSTLOCK_RELEASE_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "GHOSTLOCK_RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "GHOSTLOCK_RELEASE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+
       - name: Setup Android NDK
         id: setup-ndk
         run: |
@@ -50,12 +82,17 @@ jobs:
           ls -lh lkm/sukisu/kernelsu-k419.ko
           strings lkm/sukisu/kernelsu-k419.ko | grep '^vermagic='
 
+      - name: Build companion Android APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+
       - name: Package artifacts
         run: |
           mkdir -p dist
           cp ghostlock dist/
           cp lkm/sukisu/kernelsu-k419.ko dist/
           cp tools/ksu-setup.sh dist/
+          cp android/app/build/outputs/apk/release/app-release.apk dist/ghostlock-k419.apk
           chmod 755 dist/ghostlock dist/ksu-setup.sh
           sha256sum dist/*
           ls -lh dist/

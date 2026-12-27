@@ -1,0 +1,16 @@
+# Build outputs
+build/
+app/build/
+
+# Local machine config
+local.properties
+
+# Gradle
+.gradle/
+
+# IDE
+.idea/
+*.iml
+
+# Assets are staged from the repository root at build time; see app/build.gradle.kts
+app/src/main/assets/
