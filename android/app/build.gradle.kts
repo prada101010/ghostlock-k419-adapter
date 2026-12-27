@@ -1,7 +1,6 @@
 plugins {
     id("com.android.application")
 }
-
 val releaseKeystore = providers.environmentVariable("GHOSTLOCK_RELEASE_KEYSTORE").orNull
 val releaseStorePassword = providers.environmentVariable("GHOSTLOCK_RELEASE_STORE_PASSWORD").orNull
 val releaseKeyAlias = providers.environmentVariable("GHOSTLOCK_RELEASE_KEY_ALIAS").orNull
@@ -49,8 +48,4 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-}
-
-dependencies {
-    implementation("androidx.appcompat:appcompat:1.7.1")
 }

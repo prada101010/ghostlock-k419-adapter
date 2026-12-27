@@ -2,6 +2,7 @@ package com.ghostlock.k419;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.app.Activity;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -11,7 +12,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import androidx.appcompat.app.AppCompatActivity;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -19,7 +19,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /** Small SukiSU manager front end and root shell. */
-public class ManagerActivity extends AppCompatActivity {
+public class ManagerActivity extends Activity {
     private LinearLayout appList;
     private TextView output;
     private EditText command;
@@ -119,7 +119,7 @@ public class ManagerActivity extends AppCompatActivity {
             name.setTextSize(12);
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
             Button grant = button("Grant");
-            grant.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(this)
+            grant.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
                     .setTitle("Grant root access?")
                     .setMessage(pkg + " will be allowed to request root through SukiSU.")
                     .setNegativeButton("Cancel", null)
