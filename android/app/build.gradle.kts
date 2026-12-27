@@ -1,6 +1,8 @@
 plugins {
     id("com.android.application")
 }
+
+val repoRoot = rootProject.file("..")
 val releaseKeystore = providers.environmentVariable("GHOSTLOCK_RELEASE_KEYSTORE").orNull
 val releaseStorePassword = providers.environmentVariable("GHOSTLOCK_RELEASE_STORE_PASSWORD").orNull
 val releaseKeyAlias = providers.environmentVariable("GHOSTLOCK_RELEASE_KEY_ALIAS").orNull
@@ -19,8 +21,8 @@ android {
         applicationId = "com.ghostlock.k419"
         minSdk = 30
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.0"
+        versionCode = 6
+        versionName = "3.0"
     }
 
     signingConfigs {
@@ -48,4 +50,21 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+}
+
+tasks.register("stageGhostLock") {
+    doLast {
+        val source = repoRoot.resolve("ghostlock")
+        check(source.isFile) { "GhostLock binary was not built: $source" }
+        val assets = layout.projectDirectory.dir("src/main/assets").asFile
+        assets.mkdirs()
+        source.copyTo(File(assets, "ghostlock"), overwrite = true)
+    }
+}
+
+tasks.named("preBuild") { dependsOn("stageGhostLock") }
+
+dependencies {
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

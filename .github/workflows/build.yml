@@ -74,26 +74,19 @@ jobs:
             -o ghostlock -fPIE -pie -pthread
           ls -la ghostlock
 
-      - name: Build SukiSU-Nova LKM for 4.19.152-perf+
-        env:
-          NDK: ${{ github.workspace }}/android-ndk-r26d
-        run: |
-          bash lkm/build-ko.sh
-          ls -lh lkm/sukisu/kernelsu-k419.ko
-          strings lkm/sukisu/kernelsu-k419.ko | grep '^vermagic='
-
       - name: Build companion Android APK
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease
+
+      - name: Check APK size
+        run: test "$(stat -c %s android/app/build/outputs/apk/release/app-release.apk)" -le 10485760
 
       - name: Package artifacts
         run: |
           mkdir -p dist
           cp ghostlock dist/
-          cp lkm/sukisu/kernelsu-k419.ko dist/
-          cp tools/ksu-setup.sh dist/
           cp android/app/build/outputs/apk/release/app-release.apk dist/ghostlock-k419.apk
-          chmod 755 dist/ghostlock dist/ksu-setup.sh
+          chmod 755 dist/ghostlock
           sha256sum dist/*
           ls -lh dist/
 

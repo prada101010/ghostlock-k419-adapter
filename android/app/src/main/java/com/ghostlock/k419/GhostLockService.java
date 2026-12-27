@@ -1,0 +1,353 @@
+package com.ghostlock.k419;
+
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.util.Arrays;
+
+/**
+ * Runs inside a process spawned by the Shizuku server as shell (uid 2000,
+ * u:r:shell:s0, Seccomp 0). perf_event_open -- needed by ghostlock for the
+ * KASLR/perf leaks -- is available there.
+ *
+ * Two ways to run a command:
+ *   run()   one-shot, returns the whole output. Used for the short setup
+ *           commands (pm path, mkdir, chmod) where latency does not matter.
+ *   start() the exploit. Output is appended to an in-memory buffer that the
+ *           client reads with poll(offset) while the process is still alive,
+ *           so the app shows the run as it happens.
+ */
+public class GhostLockService extends Binder {
+
+    static final String DESCRIPTOR = "com.ghostlock.k419.IGhostLock";
+
+    static final int TRANSACTION_run = 1;
+    static final int TRANSACTION_writeChunk = 2;
+    static final int TRANSACTION_start = 3;
+    static final int TRANSACTION_poll = 4;
+    static final int TRANSACTION_stop = 5;
+    static final int OK = 0;
+    static final int ERR = 1;
+    static final int CHUNK_SIZE = 64 * 1024;
+    static final String LOG_PATH = "/data/local/tmp/ghostlock-k419/last-run.log";
+
+    private final Object streamLock = new Object();
+    private final StringBuilder streamBuf = new StringBuilder();
+    private volatile boolean streamRunning;
+    private volatile int streamExit = -1;
+    private volatile Process streamProcess;
+    private FileOutputStream streamFile;
+
+    public GhostLockService() {
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
+            throws RemoteException {
+        if (code == TRANSACTION_run) {
+            data.enforceInterface(DESCRIPTOR);
+            String command = data.readString();
+
+            String out;
+            int rc;
+            try {
+                out = runCommand(command);
+                rc = OK;
+            } catch (Throwable t) {
+                out = "ghostlock: " + t;
+                rc = ERR;
+            }
+            return reply(reply, rc, out);
+        }
+
+        if (code == TRANSACTION_writeChunk) {
+            data.enforceInterface(DESCRIPTOR);
+            String path = data.readString();
+            long offset = data.readLong();
+            byte[] chunk = data.createByteArray();
+
+            String out;
+            int rc;
+            try {
+                try (RandomAccessFile raf = new RandomAccessFile(path, "rw")) {
+                    raf.seek(offset);
+                    raf.write(chunk);
+                }
+                out = path + "@" + offset + " +" + chunk.length;
+                rc = OK;
+            } catch (Throwable t) {
+                out = "ghostlock: " + t;
+                rc = ERR;
+            }
+            return reply(reply, rc, out);
+        }
+
+        if (code == TRANSACTION_start) {
+            data.enforceInterface(DESCRIPTOR);
+            String command = data.readString();
+            int rc = startStream(command);
+            return reply(reply, rc, rc == OK ? "started" : "a command is already running");
+        }
+
+        if (code == TRANSACTION_poll) {
+            data.enforceInterface(DESCRIPTOR);
+            long offset = data.readLong();
+            String delta;
+            boolean running;
+            int exit;
+            synchronized (streamLock) {
+                int len = streamBuf.length();
+                if (offset < 0 || offset > len) offset = 0;
+                delta = streamBuf.substring((int) offset);
+                running = streamRunning;
+                exit = streamExit;
+            }
+            if (reply != null) {
+                reply.writeNoException();
+                reply.writeString(delta);
+                reply.writeInt(running ? 1 : 0);
+                reply.writeInt(exit);
+            }
+            return true;
+        }
+
+        if (code == TRANSACTION_stop) {
+            data.enforceInterface(DESCRIPTOR);
+            boolean killed = false;
+            Process p = streamProcess;
+            if (p != null) {
+                p.destroy();
+                killed = true;
+                appendStream("\n[stopped]\n");
+            }
+            return reply(reply, OK, killed ? "stopped" : "nothing running");
+        }
+
+        return super.onTransact(code, data, reply, flags);
+    }
+
+    private boolean reply(Parcel reply, int rc, String out) {
+        if (reply != null) {
+            reply.writeNoException();
+            reply.writeInt(rc);
+            reply.writeString(out);
+        }
+        return true;
+    }
+
+    private String runCommand(String command) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
+        pb.redirectErrorStream(true);
+        Process p = pb.start();
+
+        StringBuilder sb = new StringBuilder();
+        try (InputStream in = p.getInputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                sb.append(new String(buf, 0, n));
+            }
+        }
+        int exit = p.waitFor();
+        if (exit != 0) sb.append("\n[exit ").append(exit).append("]\n");
+        return sb.toString();
+    }
+
+    private int startStream(String command) {
+        synchronized (streamLock) {
+            if (streamRunning) return ERR;
+            try {
+                File log = new File(LOG_PATH);
+                File parent = log.getParentFile();
+                if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return ERR;
+                streamFile = new FileOutputStream(log, false);
+                streamFile.write(("[log] " + LOG_PATH + "\n").getBytes("UTF-8"));
+                streamFile.flush();
+                streamFile.getFD().sync();
+            } catch (Exception e) {
+                streamFile = null;
+                return ERR;
+            }
+            streamBuf.setLength(0);
+            streamExit = -1;
+            streamRunning = true;
+        }
+        Thread t = new Thread(() -> {
+            Process p = null;
+            int exit = -1;
+            try {
+                ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
+                pb.redirectErrorStream(true);
+                p = pb.start();
+                streamProcess = p;
+                try (InputStream in = p.getInputStream()) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        appendStream(new String(buf, 0, n));
+                    }
+                }
+                exit = p.waitFor();
+            } catch (Throwable e) {
+                appendStream("ghostlock: " + e + "\n");
+            } finally {
+                streamProcess = null;
+                synchronized (streamLock) {
+                    streamRunning = false;
+                    streamExit = exit;
+                    if (streamFile != null) {
+                        try {
+                            streamFile.flush();
+                            streamFile.getFD().sync();
+                            streamFile.close();
+                        } catch (Exception ignored) {
+                        }
+                        streamFile = null;
+                    }
+                }
+            }
+        }, "ghostlock-run");
+        t.setDaemon(true);
+        t.start();
+        return OK;
+    }
+
+    private void appendStream(String text) {
+        synchronized (streamLock) {
+            streamBuf.append(text);
+            if (streamFile != null) {
+                try {
+                    streamFile.write(text.getBytes("UTF-8"));
+                    streamFile.flush();
+                    streamFile.getFD().sync();
+                } catch (Exception e) {
+                    try { streamFile.close(); } catch (Exception ignored) {}
+                    streamFile = null;
+                    streamBuf.append("\n[log] disk write failed: ").append(e).append('\n');
+                }
+            }
+        }
+    }
+
+    /** Client-side handle on the binder Shizuku handed us. */
+    static final class Proxy {
+        private final IBinder remote;
+
+        Proxy(IBinder remote) {
+            this.remote = remote;
+        }
+
+        String run(String command) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(command);
+                remote.transact(TRANSACTION_run, data, reply, 0);
+                reply.readException();
+                int rc = reply.readInt();
+                String out = reply.readString();
+                if (rc != OK) throw new RemoteException(out == null ? "ghostlock error" : out);
+                return out == null ? "" : out;
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        int start(String command) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(command);
+                remote.transact(TRANSACTION_start, data, reply, 0);
+                reply.readException();
+                return reply.readInt();
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        /** Returns new output since {@code offset}; the client adds it to its own offset. */
+        Poll poll(long offset) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeLong(offset);
+                remote.transact(TRANSACTION_poll, data, reply, 0);
+                reply.readException();
+                String delta = reply.readString();
+                boolean running = reply.readInt() != 0;
+                int exit = reply.readInt();
+                return new Poll(delta == null ? "" : delta, running, exit);
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        String stop() throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                remote.transact(TRANSACTION_stop, data, reply, 0);
+                reply.readException();
+                reply.readInt();
+                return reply.readString();
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        void writeFile(String path, byte[] bytes) throws RemoteException {
+            run("rm -f " + path);
+            for (int off = 0; off < bytes.length; off += CHUNK_SIZE) {
+                int len = Math.min(CHUNK_SIZE, bytes.length - off);
+                writeChunk(path, off, Arrays.copyOfRange(bytes, off, off + len));
+            }
+        }
+
+        private void writeChunk(String path, long offset, byte[] chunk)
+                throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeString(path);
+                data.writeLong(offset);
+                data.writeByteArray(chunk);
+                remote.transact(TRANSACTION_writeChunk, data, reply, 0);
+                reply.readException();
+                int rc = reply.readInt();
+                String out = reply.readString();
+                if (rc != OK) throw new RemoteException(out == null ? "write failed" : out);
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+    }
+
+    static final class Poll {
+        final String delta;
+        final boolean running;
+        final int exit;
+
+        Poll(String delta, boolean running, int exit) {
+            this.delta = delta;
+            this.running = running;
+            this.exit = exit;
+        }
+    }
+}
