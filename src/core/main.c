@@ -904,7 +904,7 @@ static void slab_drain(void) {
     int n = 0;
     for (int i = 0; i < batch; i++) {
       drain[i] = fork();
-      if (drain[i] == 0) { pause(); _exit(0); }
+      if (drain[i] == 0) { prctl(PR_SET_PDEATHSIG, SIGKILL); pause(); _exit(0); }
       if (drain[i] > 0) n++;
     }
     for (int i = 0; i < n; i++) {
@@ -1024,6 +1024,7 @@ struct child_pipes {
 };
 
 static void child_main(struct child_pipes *p) {
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
   close(p->task_r); close(p->cmd_w); close(p->uid_r);
   uintptr_t my_task = perf_find_task();
   write(p->task_w, &my_task, sizeof(my_task));

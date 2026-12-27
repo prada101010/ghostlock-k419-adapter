@@ -47,6 +47,7 @@ public class GhostLockService extends Binder {
     private volatile boolean streamRunning;
     private volatile int streamExit = -1;
     private volatile Process streamProcess;
+    private long streamGeneration;
     private FileOutputStream streamFile;
     private final ShellSession shell = new ShellSession();
     private volatile RootSession rootShell;
@@ -126,13 +127,7 @@ public class GhostLockService extends Binder {
 
         if (code == TRANSACTION_stop) {
             data.enforceInterface(DESCRIPTOR);
-            boolean killed = false;
-            Process p = streamProcess;
-            if (p != null) {
-                p.destroy();
-                killed = true;
-                appendStream("\n[stopped]\n");
-            }
+            boolean killed = stopStream();
             return reply(reply, OK, killed ? "stopped" : "nothing running");
         }
 
@@ -270,10 +265,27 @@ public class GhostLockService extends Binder {
         }
     }
 
+    private boolean stopStream() {
+        Process p = streamProcess;
+        if (p == null) return false;
+        appendStream("\n[stopped]\n");
+        p.destroyForcibly();
+        streamProcess = null;
+        synchronized (streamLock) {
+            streamGeneration++;
+            streamRunning = false;
+            streamExit = 143;
+            closeStreamFileLocked();
+        }
+        return true;
+    }
+
     private int startStream(String command) {
+        long gen;
         synchronized (streamLock) {
             if (streamRunning) return ERR;
             try {
+                closeStreamFileLocked();
                 File log = new File(LOG_PATH);
                 File parent = log.getParentFile();
                 if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return ERR;
@@ -282,18 +294,19 @@ public class GhostLockService extends Binder {
                 streamFile.flush();
                 streamFile.getFD().sync();
             } catch (Exception e) {
-                streamFile = null;
+                closeStreamFileLocked();
                 return ERR;
             }
             streamBuf.setLength(0);
             streamExit = -1;
             streamRunning = true;
+            gen = ++streamGeneration;
         }
         Thread t = new Thread(() -> {
             Process p = null;
             int exit = -1;
             try {
-                ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
+                ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", "exec " + command);
                 pb.redirectErrorStream(true);
                 p = pb.start();
                 streamProcess = p;
@@ -301,25 +314,19 @@ public class GhostLockService extends Binder {
                     byte[] buf = new byte[4096];
                     int n;
                     while ((n = in.read(buf)) > 0) {
-                        appendStream(new String(buf, 0, n));
+                        appendStream(gen, new String(buf, 0, n));
                     }
                 }
                 exit = p.waitFor();
             } catch (Throwable e) {
-                appendStream("ghostlock: " + e + "\n");
+                appendStream(gen, "ghostlock: " + e + "\n");
             } finally {
-                streamProcess = null;
+                if (streamProcess == p) streamProcess = null;
                 synchronized (streamLock) {
-                    streamRunning = false;
-                    streamExit = exit;
-                    if (streamFile != null) {
-                        try {
-                            streamFile.flush();
-                            streamFile.getFD().sync();
-                            streamFile.close();
-                        } catch (Exception ignored) {
-                        }
-                        streamFile = null;
+                    if (gen == streamGeneration) {
+                        streamRunning = false;
+                        streamExit = exit;
+                        closeStreamFileLocked();
                     }
                 }
             }
@@ -329,19 +336,44 @@ public class GhostLockService extends Binder {
         return OK;
     }
 
+    private void closeStreamFileLocked() {
+        if (streamFile == null) return;
+        try {
+            streamFile.flush();
+            streamFile.getFD().sync();
+        } catch (Exception ignored) {
+        }
+        try {
+            streamFile.close();
+        } catch (Exception ignored) {
+        }
+        streamFile = null;
+    }
+
     private void appendStream(String text) {
         synchronized (streamLock) {
-            streamBuf.append(text);
-            if (streamFile != null) {
-                try {
-                    streamFile.write(text.getBytes("UTF-8"));
-                    streamFile.flush();
-                    streamFile.getFD().sync();
-                } catch (Exception e) {
-                    try { streamFile.close(); } catch (Exception ignored) {}
-                    streamFile = null;
-                    streamBuf.append("\n[log] disk write failed: ").append(e).append('\n');
-                }
+            appendStreamLocked(streamGeneration, text);
+        }
+    }
+
+    private void appendStream(long gen, String text) {
+        synchronized (streamLock) {
+            appendStreamLocked(gen, text);
+        }
+    }
+
+    private void appendStreamLocked(long gen, String text) {
+        if (gen != streamGeneration) return;
+        streamBuf.append(text);
+        if (streamFile != null) {
+            try {
+                streamFile.write(text.getBytes("UTF-8"));
+                streamFile.flush();
+                streamFile.getFD().sync();
+            } catch (Exception e) {
+                try { streamFile.close(); } catch (Exception ignored) {}
+                streamFile = null;
+                streamBuf.append("\n[log] disk write failed: ").append(e).append('\n');
             }
         }
     }

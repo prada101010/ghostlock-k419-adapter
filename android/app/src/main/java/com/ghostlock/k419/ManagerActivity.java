@@ -73,6 +73,13 @@ public class ManagerActivity extends Activity {
         runButton.setOnClickListener(v -> withService(this::runExploit));
         page.addView(runButton);
 
+        Button stopButton = button("Stop exploit");
+        stopButton.setOnClickListener(v -> withService(() -> {
+            try { appendLog("\u001b[33m" + service.stop() + "\u001b[0m\n"); }
+            catch (Throwable t) { show("Stop failed: " + t); }
+        }));
+        page.addView(stopButton);
+
         TextView terminalTitle = new TextView(this);
         terminalTitle.setText("GhostLock shell");
         terminalTitle.setTextSize(18);
@@ -156,7 +163,7 @@ public class ManagerActivity extends Activity {
 
     private void connect() throws Exception {
         ComponentName component = new ComponentName(this, GhostLockService.class);
-        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(2);
+        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(3);
         CountDownLatch connected = new CountDownLatch(1);
         AtomicReference<Throwable> bindError = new AtomicReference<>();
         connection = new ServiceConnection() {
@@ -201,14 +208,20 @@ public class ManagerActivity extends Activity {
                 throw new IllegalStateException("an exploit run is already active");
             }
             long offset = 0;
+            GhostLockService.Poll poll;
             while (true) {
-                GhostLockService.Poll poll = service.poll(offset);
+                poll = service.poll(offset);
                 if (!poll.delta.isEmpty()) {
                     appendLog(poll.delta);
                     offset += poll.delta.length();
                 }
                 if (!poll.running) break;
                 Thread.sleep(120L);
+            }
+            if (poll.exit != 0) {
+                appendLog("\u001b[31m[GhostLock] exploit exited with status " + poll.exit + "\u001b[0m\n");
+                refreshPrompt();
+                return;
             }
             String log = "";
             try {

@@ -433,6 +433,7 @@ int slide_leak_kernel_base(void) {
 
     pid_t child = SYSCHK(fork());
     if (child == 0) {
+      prctl(PR_SET_PDEATHSIG, SIGKILL);
       SYSCHK(close(fds[0]));
       disable_rseq_for_thread();
       log_slide_child_context();

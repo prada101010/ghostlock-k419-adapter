@@ -46,6 +46,7 @@ int spawn_root_child(void) {
 
   root_child_pid = SYSCHK(fork());
   if (root_child_pid == 0) {
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
     close(root_ready_pipe[0]);
 
     prctl(PR_SET_NAME, "ll_root_child");

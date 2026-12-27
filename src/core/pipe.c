@@ -256,6 +256,7 @@ uintptr_t prepare_pipe_buffer_page(void) {
   SYSCHK(pipe(result_pipe));
   pid_t child = SYSCHK(fork());
   if (child == 0) {
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
     SYSCHK(close(result_pipe[0]));
     uintptr_t base = prepare_pipe_buffer_page_child();
     SYSCHK(write(result_pipe[1], &base, sizeof(base)));
