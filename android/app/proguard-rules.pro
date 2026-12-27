@@ -1,0 +1,2 @@
+-keep class com.ghostlock.k419.GhostLockService { public <init>(); *; }
+-keep class com.ghostlock.k419.ManagerActivity { *; }

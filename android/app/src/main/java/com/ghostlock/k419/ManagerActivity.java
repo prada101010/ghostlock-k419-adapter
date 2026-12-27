@@ -21,6 +21,8 @@ import android.widget.TextView;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -136,7 +138,11 @@ public class ManagerActivity extends Activity {
             }
             new Thread(() -> {
                 try {
-                    if (service == null) connect();
+                    if (service == null) {
+                        appendLog("\u001b[36m[GhostLock] connecting to Shizuku shell…\u001b[0m\n");
+                        connect();
+                        appendLog("\u001b[32m[GhostLock] Shizuku shell connected\u001b[0m\n");
+                    }
                     refreshPrompt();
                     action.run();
                 } catch (Throwable t) {
@@ -150,20 +156,30 @@ public class ManagerActivity extends Activity {
 
     private void connect() throws Exception {
         ComponentName component = new ComponentName(this, GhostLockService.class);
-        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(1);
+        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(2);
+        CountDownLatch connected = new CountDownLatch(1);
+        AtomicReference<Throwable> bindError = new AtomicReference<>();
         connection = new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName name, IBinder binder) {
                 service = new GhostLockService.Proxy(binder);
-                synchronized (ManagerActivity.this) { ManagerActivity.this.notifyAll(); }
+                connected.countDown();
             }
-            @Override public void onServiceDisconnected(ComponentName name) { service = null; }
+            @Override public void onServiceDisconnected(ComponentName name) {
+                service = null;
+                connected.countDown();
+            }
         };
-        Shizuku.bindUserService(serviceArgs, connection);
-        bound = true;
-        long until = System.currentTimeMillis() + 20000;
-        synchronized (this) {
-            while (service == null && System.currentTimeMillis() < until) wait(300);
-        }
+        main.post(() -> {
+            try {
+                Shizuku.bindUserService(serviceArgs, connection);
+                bound = true;
+            } catch (Throwable t) {
+                bindError.set(t);
+                connected.countDown();
+            }
+        });
+        connected.await(20, java.util.concurrent.TimeUnit.SECONDS);
+        if (bindError.get() != null) throw new IllegalStateException("Shizuku bind failed", bindError.get());
         if (service == null) throw new IllegalStateException("Shizuku shell service did not connect");
     }
 
