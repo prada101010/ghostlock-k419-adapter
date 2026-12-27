@@ -1104,8 +1104,10 @@ static void child_main(struct child_pipes *p) {
     /* The forked child gets cred == real_cred (copy_creds), so commit_creds
      * inside setresuid/setcon is legal here.  Doing this in the W2 child
      * itself trips BUG_ON(task->cred != task->real_cred). */
-    syscall(SYS_setresgid, 0, 0, 0);
-    syscall(SYS_setresuid, 0, 0, 0);
+    if (syscall(SYS_setresgid, 0, 0, 0) != 0 ||
+        syscall(SYS_setresuid, 0, 0, 0) != 0) {
+      _exit(126);
+    }
 
     /* init_cred carries the kernel SID.  Property service, servicemanager and
      * init ctl all refuse callers from that domain, so move to a userspace

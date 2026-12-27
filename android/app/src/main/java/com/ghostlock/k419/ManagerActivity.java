@@ -212,7 +212,8 @@ public class ManagerActivity extends Activity {
             }
             String log = "";
             try {
-                service.run("__ghostlock_connect_root__");
+                String identity = service.run("__ghostlock_connect_root__");
+                appendLog(identity);
                 log += "\u001b[32m[GhostLock] root shell ready\u001b[0m\n";
             } catch (Throwable rootError) {
                 log += "\u001b[31m[GhostLock] root shell unavailable: " + rootError + "\u001b[0m\n";

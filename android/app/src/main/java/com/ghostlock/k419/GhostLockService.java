@@ -151,7 +151,13 @@ public class GhostLockService extends Binder {
     private String runCommand(String command) throws Exception {
         if ("__ghostlock_connect_root__".equals(command)) {
             connectRootShell();
-            return rootShell.run("id -u");
+            String identity = rootShell.run("id");
+            if (!identity.contains("uid=0") && !identity.trim().endsWith("\n0")) {
+                rootShell.close();
+                rootShell = null;
+                throw new IllegalStateException("root shell is UID " + identity.trim());
+            }
+            return identity;
         }
         RootSession root = rootShell;
         if (root != null) return root.run(command);
@@ -235,6 +241,11 @@ public class GhostLockService extends Binder {
                 }
                 throw new IllegalStateException("root shell session ended");
             }
+        }
+
+        void close() {
+            try { input.close(); } catch (Exception ignored) { }
+            try { output.close(); } catch (Exception ignored) { }
         }
     }
 

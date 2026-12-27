@@ -338,8 +338,8 @@ void handle_umh_mode(int argc, char **argv) {
     return;
 
   setsid();
-  setgid(0);
-  setuid(0);
+  if (setresgid(0, 0, 0) != 0 || setresuid(0, 0, 0) != 0)
+    _exit(126);
 
   int null_fd = open("/dev/null", O_RDWR);
   if (null_fd >= 0) {
