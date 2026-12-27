@@ -79,7 +79,9 @@ jobs:
         run: ./gradlew --no-daemon assembleRelease
 
       - name: Check APK size
-        run: test "$(stat -c %s android/app/build/outputs/apk/release/app-release.apk)" -le 10485760
+        run: |
+          stat -c 'APK size: %s bytes' android/app/build/outputs/apk/release/app-release.apk
+          test "$(stat -c %s android/app/build/outputs/apk/release/app-release.apk)" -le 10485760
 
       - name: Package artifacts
         run: |
