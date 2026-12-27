@@ -52,6 +52,11 @@ android {
 
 }
 
+configurations.configureEach {
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
+}
+
 tasks.register("stageGhostLock") {
     doLast {
         val source = repoRoot.resolve("ghostlock")
@@ -65,6 +70,7 @@ tasks.register("stageGhostLock") {
 tasks.named("preBuild") { dependsOn("stageGhostLock") }
 
 dependencies {
+    implementation("com.google.android.material:material:1.13.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 }
