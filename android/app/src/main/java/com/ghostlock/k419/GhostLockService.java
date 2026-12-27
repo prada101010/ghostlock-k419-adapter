@@ -150,33 +150,45 @@ public class GhostLockService extends Binder {
 
     private String runCommand(String command) throws Exception {
         if ("__ghostlock_connect_root__".equals(command)) {
-            connectRootShell();
-            String identity = rootShell.run("id");
-            if (!identity.contains("uid=0") && !identity.trim().endsWith("\n0")) {
-                rootShell.close();
-                rootShell = null;
-                throw new IllegalStateException("root shell is UID " + identity.trim());
-            }
-            return identity;
+            return connectRootShell();
         }
         RootSession root = rootShell;
         if (root != null) return root.run(command);
         return shell.run(command);
     }
 
-    private void connectRootShell() throws Exception {
-        if (rootShell != null) return;
+    private String connectRootShell() throws Exception {
         Exception last = null;
-        for (int i = 0; i < 20; i++) {
-            try {
-                rootShell = new RootSession(
-                        "/data/local/tmp/.ghostlock_root.in",
-                        "/data/local/tmp/.ghostlock_root.out");
-                return;
-            } catch (Exception e) {
-                last = e;
-                Thread.sleep(250L);
+        for (int i = 0; i < 40; i++) {
+            RootSession root = rootShell;
+            if (root != null) {
+                try {
+                    String identity = root.run("id");
+                    if (identity.contains("uid=0(")) return identity;
+                    last = new IllegalStateException("root shell is not uid 0: " + identity.trim());
+                } catch (Exception e) {
+                    last = e;
+                }
+                root.close();
+                rootShell = null;
+            } else if (new File("/data/local/tmp/.ghostlock_root.ready").exists()) {
+                RootSession candidate = null;
+                try {
+                    candidate = new RootSession(
+                            "/data/local/tmp/.ghostlock_root.in",
+                            "/data/local/tmp/.ghostlock_root.out");
+                    String identity = candidate.run("id");
+                    if (!identity.contains("uid=0(")) {
+                        throw new IllegalStateException("root shell is not uid 0: " + identity.trim());
+                    }
+                    rootShell = candidate;
+                    return identity;
+                } catch (Exception e) {
+                    last = e;
+                    if (candidate != null) candidate.close();
+                }
             }
+            Thread.sleep(250L);
         }
         throw last == null ? new IllegalStateException("root shell is unavailable") : last;
     }
@@ -220,22 +232,30 @@ public class GhostLockService extends Binder {
 
     private static final class RootSession {
         private final Object lock = new Object();
-        private final OutputStream input;
-        private final BufferedReader output;
+        private RandomAccessFile input;
+        private RandomAccessFile output;
+        private BufferedReader reader;
 
         RootSession(String inputPath, String outputPath) throws Exception {
-            input = new FileOutputStream(inputPath);
-            output = new BufferedReader(new InputStreamReader(new FileInputStream(outputPath), "UTF-8"));
+            try {
+                /* O_RDWR never blocks on a FIFO and does not depend on su. */
+                input = new RandomAccessFile(inputPath, "rw");
+                output = new RandomAccessFile(outputPath, "rw");
+                reader = new BufferedReader(new InputStreamReader(
+                        new FileInputStream(output.getFD()), "UTF-8"));
+            } catch (Exception e) {
+                close();
+                throw e;
+            }
         }
 
         String run(String command) throws Exception {
             synchronized (lock) {
                 String marker = "__GHOSTLOCK_ROOT_DONE_" + UUID.randomUUID().toString().replace("-", "") + "__";
                 input.write((command + "\nprintf '%s\\n' '" + marker + "'\n").getBytes("UTF-8"));
-                input.flush();
                 StringBuilder result = new StringBuilder();
                 String line;
-                while ((line = output.readLine()) != null) {
+                while ((line = reader.readLine()) != null) {
                     if (marker.equals(line)) return result.toString();
                     result.append(line).append('\n');
                 }
@@ -244,8 +264,9 @@ public class GhostLockService extends Binder {
         }
 
         void close() {
-            try { input.close(); } catch (Exception ignored) { }
-            try { output.close(); } catch (Exception ignored) { }
+            if (reader != null) try { reader.close(); } catch (Exception ignored) { }
+            if (input != null) try { input.close(); } catch (Exception ignored) { }
+            if (output != null) try { output.close(); } catch (Exception ignored) { }
         }
     }
 
