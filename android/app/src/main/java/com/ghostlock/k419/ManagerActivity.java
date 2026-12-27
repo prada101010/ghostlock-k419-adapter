@@ -28,7 +28,7 @@ public class ManagerActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        managerUid = android.os.UserHandle.getAppId(android.os.Process.myUid());
+        managerUid = android.os.Process.myUid() % 100000;
         buildUi();
         refreshApps();
     }
