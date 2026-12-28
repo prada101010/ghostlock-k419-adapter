@@ -358,7 +358,7 @@ public class ManagerActivity extends Activity {
 
     private void connect() throws Exception {
         ComponentName component = new ComponentName(this, GhostLockService.class);
-        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(6);
+        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(7);
         CountDownLatch connected = new CountDownLatch(1);
         AtomicReference<Throwable> bindError = new AtomicReference<>();
         connection = new ServiceConnection() {

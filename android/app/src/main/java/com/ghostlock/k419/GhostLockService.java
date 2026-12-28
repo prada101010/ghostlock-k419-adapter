@@ -200,11 +200,28 @@ public class GhostLockService extends Binder {
             return connectRootShell(40);
         }
         RootSession root = rootShell;
-        if (root == null && new File(ROOT_READY).exists()) {
+        if (root == null && rootReady()) {
             try { connectRootShell(1); root = rootShell; } catch (Exception ignored) { }
         }
         if (root != null) return root.run(command);
         return shell.run(command);
+    }
+
+    private boolean rootReady() {
+        File file = new File(ROOT_READY);
+        if (!file.exists()) return false;
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[64];
+            int n = in.read(buf);
+            if (n <= 0) return false;
+            String text = new String(buf, 0, n, "UTF-8").trim();
+            if (text.isEmpty()) return false;
+            String first = text.split("\\s+")[0];
+            long pid = Long.parseLong(first);
+            return pid > 0 && new File("/proc/" + pid).exists();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private String connectRootShell(int attempts) throws Exception {
@@ -221,7 +238,7 @@ public class GhostLockService extends Binder {
                 }
                 root.close();
                 rootShell = null;
-            } else if (new File(ROOT_READY).exists()) {
+            } else if (rootReady()) {
                 RootSession candidate = null;
                 try {
                     candidate = new RootSession(ROOT_IN, ROOT_OUT);
@@ -326,7 +343,7 @@ public class GhostLockService extends Binder {
             closeTerminalLocked();
             gen = ++termGeneration;
             termBuf.setLength(0);
-            if (rootShell == null && new File(ROOT_READY).exists()) {
+            if (rootShell == null && rootReady()) {
                 try { connectRootShell(1); } catch (Exception ignored) { }
             }
             if (rootShell != null) {

@@ -935,7 +935,7 @@ static void write_root_script(void) {
     "exec 0<&3\n"
     "exec 1>&4\n"
     "exec 2>&4\n"
-    ": > $READY\n"
+    "echo $$ > $READY\n"
     "echo '[+] root shell pid='$$ 'uid='$(id -u)\n"
     "echo '[*] ctx='$(cat /proc/self/attr/current 2>/dev/null)\n"
     "grep -E '^(Uid|Gid|CapEff):' /proc/self/status 2>/dev/null\n"
