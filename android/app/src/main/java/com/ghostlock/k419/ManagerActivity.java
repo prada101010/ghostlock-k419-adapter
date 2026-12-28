@@ -138,7 +138,7 @@ public class ManagerActivity extends Activity {
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         status = new TextView(this);
         status.setText("$");
-        status.setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary, Color.GREEN));
+        status.setTextColor(MaterialColors.getColor(this, android.R.attr.colorAccent, Color.GREEN));
         status.setTypeface(Typeface.MONOSPACE);
         status.setTextSize(18);
         top.addView(status);
@@ -440,7 +440,7 @@ public class ManagerActivity extends Activity {
             status.setText(value.trim());
             status.setTextColor("0".equals(value.trim())
                     ? Color.parseColor("#FF5252")
-                    : MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary, Color.parseColor("#4CAF50")));
+                    : MaterialColors.getColor(this, android.R.attr.colorAccent, Color.parseColor("#4CAF50")));
         });
     }
 
