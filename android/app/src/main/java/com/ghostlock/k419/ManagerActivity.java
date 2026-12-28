@@ -3,6 +3,7 @@ package com.ghostlock.k419;
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
