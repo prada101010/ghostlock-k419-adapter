@@ -54,7 +54,9 @@ public class ManagerActivity extends Activity {
     private volatile boolean monitoring;
     private volatile boolean terminalPolling;
     private volatile long terminalOffset;
+    private int terminalEpoch;
     private final Object pollLock = new Object();
+    private final Object serviceLock = new Object();
     private boolean bound;
     private Runnable pendingAction;
     private Shizuku.UserServiceArgs serviceArgs;
@@ -94,6 +96,7 @@ public class ManagerActivity extends Activity {
             if (!terminalReadyShown) {
                 terminalReadyShown = true;
                 appendTerminal("\u001b[36m[GhostLock] terminal ready\u001b[0m\r\n" + promptText);
+                showStoredError();
             }
         }
         @Override public void logError(String tag, String message) { }
@@ -159,47 +162,59 @@ public class ManagerActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
             @Override public void afterTextChanged(Editable s) {
                 if (suppressInput) return;
-                String text = s.toString();
-                if (text.indexOf('\u0003') >= 0) {
-                    clearHiddenInput();
-                    stopCurrent();
-                    return;
+                try {
+                    String text = s.toString();
+                    if (text.indexOf('\u0003') >= 0) {
+                        clearHiddenInput();
+                        stopCurrent();
+                        return;
+                    }
+                    if (text.startsWith(displayedInput) && text.length() > displayedInput.length()) {
+                        appendTerminal(text.substring(displayedInput.length()));
+                    } else if (displayedInput.startsWith(text) && text.length() < displayedInput.length()) {
+                        int n = displayedInput.length() - text.length();
+                        StringBuilder bs = new StringBuilder();
+                        for (int i = 0; i < n; i++) bs.append("\b \b");
+                        appendTerminal(bs.toString());
+                    } else {
+                        appendTerminal("\r\u001b[K" + promptText + text);
+                    }
+                    displayedInput = text;
+                } catch (Throwable t) {
+                    reportError(t);
                 }
-                if (text.startsWith(displayedInput) && text.length() > displayedInput.length()) {
-                    appendTerminal(text.substring(displayedInput.length()));
-                } else if (displayedInput.startsWith(text) && text.length() < displayedInput.length()) {
-                    int n = displayedInput.length() - text.length();
-                    StringBuilder bs = new StringBuilder();
-                    for (int i = 0; i < n; i++) bs.append("\b \b");
-                    appendTerminal(bs.toString());
-                } else {
-                    appendTerminal("\r\u001b[K" + promptText + text);
-                }
-                displayedInput = text;
             }
         });
         input.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO
-                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                    && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                submitInput();
-                return true;
+            try {
+                if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                        && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                    submitInput();
+                    return true;
+                }
+            } catch (Throwable t) {
+                reportError(t);
             }
             return false;
         });
         input.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                submitInput();
-                return true;
+            try {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                    submitInput();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_C && event.isCtrlPressed()) {
+                    clearHiddenInput();
+                    stopCurrent();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return showHistory(-1);
+                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return showHistory(1);
+            } catch (Throwable t) {
+                reportError(t);
             }
-            if (keyCode == KeyEvent.KEYCODE_C && event.isCtrlPressed()) {
-                clearHiddenInput();
-                stopCurrent();
-                return true;
-            }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return showHistory(-1);
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return showHistory(1);
             return false;
         });
 
@@ -322,14 +337,16 @@ public class ManagerActivity extends Activity {
             }
             new Thread(() -> {
                 try {
-                    boolean fresh = service == null;
-                    if (fresh) connect();
-                    if (fresh) {
-                        restartTerminal();
-                        syncRunning();
+                    synchronized (serviceLock) {
+                        if (service == null) {
+                            connect();
+                            restartTerminal();
+                            syncRunning();
+                        }
                     }
                     action.run();
                 } catch (Throwable t) {
+                    reportError(t);
                     appendTerminal("\u001b[31mFailed: " + t + "\u001b[0m\r\n");
                     appendPrompt();
                 }
@@ -467,7 +484,10 @@ public class ManagerActivity extends Activity {
     private void restartTerminal() {
         try {
             String mode = service.terminalStart();
-            synchronized (pollLock) { terminalOffset = 0; }
+            synchronized (pollLock) {
+                terminalEpoch++;
+                terminalOffset = 0;
+            }
             setPrompt("root".equals(mode) ? "# " : "$ ");
             startTerminalPoller();
         } catch (Throwable t) {
@@ -486,12 +506,20 @@ public class ManagerActivity extends Activity {
                     continue;
                 }
                 try {
+                    int epoch;
                     long offset;
-                    synchronized (pollLock) { offset = terminalOffset; }
+                    synchronized (pollLock) {
+                        epoch = terminalEpoch;
+                        offset = terminalOffset;
+                    }
                     String delta = s.terminalPoll(offset);
                     if (!delta.isEmpty()) {
-                        synchronized (pollLock) { terminalOffset = offset + delta.length(); }
-                        appendTerminal(delta);
+                        boolean current;
+                        synchronized (pollLock) {
+                            current = epoch == terminalEpoch;
+                            if (current) terminalOffset = offset + delta.length();
+                        }
+                        if (current) appendTerminal(delta);
                     }
                 } catch (Throwable ignored) { }
                 try { Thread.sleep(60L); } catch (InterruptedException e) { return; }
@@ -515,15 +543,43 @@ public class ManagerActivity extends Activity {
         if (text == null || text.isEmpty()) return;
         String normalized = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n");
         main.post(() -> {
-            liveLog.append(text);
-            if (liveLog.length() > 262144) liveLog.delete(0, liveLog.length() - 262144);
-            TerminalEmulator emulator = terminalSession == null ? null : terminalSession.getEmulator();
-            if (emulator != null) {
-                byte[] bytes = normalized.getBytes(StandardCharsets.UTF_8);
-                emulator.append(bytes, bytes.length);
-                terminalView.onScreenUpdated();
+            try {
+                liveLog.append(text);
+                if (liveLog.length() > 262144) liveLog.delete(0, liveLog.length() - 262144);
+                TerminalEmulator emulator = terminalSession == null ? null : terminalSession.getEmulator();
+                if (emulator != null) {
+                    byte[] bytes = normalized.getBytes(StandardCharsets.UTF_8);
+                    emulator.append(bytes, bytes.length);
+                    terminalView.onScreenUpdated();
+                    terminalView.invalidate();
+                }
+            } catch (Throwable t) {
+                reportError(t);
             }
         });
+    }
+
+    private void reportError(Throwable t) {
+        String text = android.util.Log.getStackTraceString(t);
+        android.util.Log.e("GhostLock", text);
+        try {
+            java.io.FileOutputStream out = openFileOutput("ui-error.log", MODE_APPEND);
+            out.write((text + "\n").getBytes(StandardCharsets.UTF_8));
+            out.close();
+        } catch (Throwable ignored) { }
+    }
+
+    private void showStoredError() {
+        try {
+            java.io.File file = new java.io.File(getFilesDir(), "ui-error.log");
+            if (!file.exists()) return;
+            java.io.FileInputStream in = new java.io.FileInputStream(file);
+            byte[] data = new byte[(int) Math.min(file.length(), 4096)];
+            int n = in.read(data);
+            in.close();
+            file.delete();
+            if (n > 0) appendTerminal("\u001b[31m" + new String(data, 0, n, StandardCharsets.UTF_8) + "\u001b[0m\r\n" + promptText);
+        } catch (Throwable ignored) { }
     }
 
     @Override public void onResume() {
