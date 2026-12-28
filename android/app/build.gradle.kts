@@ -74,7 +74,7 @@ tasks.named("preBuild") { dependsOn("stageGhostLock") }
 dependencies {
     implementation("com.google.android.material:material:1.13.0")
     implementation("com.github.termux.termux-app:terminal-view:0.118.3")
-    implementation("com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava")
+    implementation("com.google.guava:listenablefuture:1.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 }
