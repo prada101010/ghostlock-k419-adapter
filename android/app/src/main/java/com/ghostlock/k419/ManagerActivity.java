@@ -2,7 +2,6 @@ package com.ghostlock.k419;
 
 import android.app.Activity;
 import android.content.ComponentName;
-import android.content.Context;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -11,29 +10,27 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.DynamicColors;
+import com.google.android.material.color.MaterialColors;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
@@ -42,21 +39,22 @@ import com.termux.view.TerminalViewClient;
 
 import rikka.shizuku.Shizuku;
 
-/** GhostLock exploit runner and Termux terminal. */
 public class ManagerActivity extends Activity {
     private static final int REQUEST = 71;
     private final Handler main = new Handler(Looper.getMainLooper());
     private TerminalView terminalView;
     private TerminalSession terminalSession;
-    private TextView prompt;
-    private EditText command;
     private Button runButton;
+    private TextView status;
     private volatile String promptText = "$ ";
     private final StringBuilder liveLog = new StringBuilder();
-    private final List<String> history = new ArrayList<>();
-    private int historyIndex;
     private volatile GhostLockService.Proxy service;
     private volatile boolean monitoring;
+    private volatile boolean readingCommands;
+    private volatile boolean terminalPolling;
+    private volatile long terminalOffset;
+    private final Object pollLock = new Object();
+    private File commandFile;
     private boolean bound;
     private Runnable pendingAction;
     private Shizuku.UserServiceArgs serviceArgs;
@@ -66,16 +64,16 @@ public class ManagerActivity extends Activity {
         Runnable action = pendingAction;
         pendingAction = null;
         if (code == REQUEST && result == PackageManager.PERMISSION_GRANTED && action != null) main.post(() -> withService(action));
-        else if (code == REQUEST) show("Shizuku permission denied.");
+        else if (code == REQUEST) appendTerminal("\u001b[31mShizuku permission denied\u001b[0m\r\n");
     };
 
     private final TerminalViewClient viewClient = new TerminalViewClient() {
         @Override public float onScale(float scale) { return 1f; }
-        @Override public void onSingleTapUp(MotionEvent e) { command.requestFocus(); }
+        @Override public void onSingleTapUp(MotionEvent e) { showKeyboard(); }
         @Override public boolean shouldBackButtonBeMappedToEscape() { return false; }
         @Override public boolean shouldEnforceCharBasedInput() { return true; }
         @Override public boolean shouldUseCtrlSpaceWorkaround() { return false; }
-        @Override public boolean isTerminalViewSelected() { return false; }
+        @Override public boolean isTerminalViewSelected() { return true; }
         @Override public void copyModeChanged(boolean copyMode) { }
         @Override public boolean onKeyDown(int keyCode, KeyEvent e, TerminalSession session) { return false; }
         @Override public boolean onKeyUp(int keyCode, KeyEvent e) { return false; }
@@ -120,16 +118,33 @@ public class ManagerActivity extends Activity {
         Shizuku.addRequestPermissionResultListener(permissionListener);
 
         LinearLayout page = new LinearLayout(this);
-        page.setPadding(dp(12), dp(12), dp(12), dp(12));
         page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(10), dp(10), dp(10), dp(10));
+        page.setBackgroundColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorSurface, Color.BLACK));
 
+        MaterialCardView header = new MaterialCardView(this);
+        header.setRadius(dp(18));
+        header.setCardElevation(0);
+        header.setCardBackgroundColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorSurfaceContainerHigh, Color.DKGRAY));
+        LinearLayout headerBody = new LinearLayout(this);
+        headerBody.setOrientation(LinearLayout.VERTICAL);
+        headerBody.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("GhostLock");
-        title.setTextSize(24);
-        page.addView(title);
-
+        title.setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface, Color.WHITE));
+        title.setTextSize(20);
+        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        status = new TextView(this);
+        status.setText("$");
+        status.setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary, Color.GREEN));
+        status.setTypeface(Typeface.MONOSPACE);
+        status.setTextSize(18);
+        top.addView(status);
+        headerBody.addView(top);
         LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setPadding(0, dp(6), 0, 0);
         runButton = button("Run GhostLock");
         runButton.setOnClickListener(v -> withService(this::runExploit));
         buttons.addView(runButton, new LinearLayout.LayoutParams(0, -2, 1));
@@ -139,138 +154,125 @@ public class ManagerActivity extends Activity {
             catch (Throwable t) { appendTerminal("Stop failed: " + t + "\r\n"); }
         }));
         buttons.addView(stopButton);
-        page.addView(buttons);
+        headerBody.addView(buttons);
+        header.addView(headerBody);
+        page.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         MaterialCardView terminalCard = new MaterialCardView(this);
-        terminalCard.setRadius(dp(10));
+        terminalCard.setRadius(dp(14));
         terminalCard.setCardElevation(0);
         terminalCard.setCardBackgroundColor(Color.BLACK);
-        terminalView = new TerminalView(this, null);
+        LinearLayout.LayoutParams terminalParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        terminalParams.topMargin = dp(10);
+        terminalView = (TerminalView) getLayoutInflater().inflate(R.layout.terminal_view, terminalCard, false);
         terminalView.setTerminalViewClient(viewClient);
         terminalView.setTextSize(13);
         terminalView.setTerminalCursorBlinkerRate(600);
         terminalView.setTypeface(Typeface.MONOSPACE);
-        terminalView.setBackgroundColor(Color.BLACK);
-        terminalView.setFocusable(false);
-        terminalView.setFocusableInTouchMode(false);
-        terminalSession = new TerminalSession(
-                "/system/bin/sh", "/",
-                new String[]{"/system/bin/sh", "-c", "while :; do sleep 3600; done"},
-                new String[]{"TERM=xterm-256color", "PATH=/system/bin:/system/xbin", "HOME=/data/local/tmp"},
-                3000, sessionClient);
-        terminalView.attachSession(terminalSession);
         terminalCard.addView(terminalView, new LinearLayout.LayoutParams(-1, -1));
-        page.addView(terminalCard, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        LinearLayout inputLine = new LinearLayout(this);
-        inputLine.setGravity(Gravity.CENTER_VERTICAL);
-        inputLine.setPadding(0, dp(6), 0, 0);
-        prompt = new TextView(this);
-        prompt.setText(promptText);
-        prompt.setTextSize(16);
-        prompt.setTypeface(Typeface.MONOSPACE);
-        inputLine.addView(prompt, new LinearLayout.LayoutParams(-2, -2));
-
-        command = new EditText(this);
-        command.setSingleLine(true);
-        command.setTypeface(Typeface.MONOSPACE);
-        command.setTextSize(14);
-        command.setHint("shell command");
-        command.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_FULLSCREEN);
-        command.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        command.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEND ||
-                    (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER &&
-                            event.getAction() == KeyEvent.ACTION_DOWN)) {
-                submitCommand();
-                return true;
-            }
-            return false;
-        });
-        command.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return showHistory(-1);
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return showHistory(1);
-            return false;
-        });
-        inputLine.addView(command, new LinearLayout.LayoutParams(0, -2, 1));
-
-        LinearLayout historyButtons = new LinearLayout(this);
-        historyButtons.setOrientation(LinearLayout.VERTICAL);
-        Button up = button("↑");
-        up.setOnClickListener(v -> showHistory(-1));
-        historyButtons.addView(up);
-        Button down = button("↓");
-        down.setOnClickListener(v -> showHistory(1));
-        historyButtons.addView(down);
-        inputLine.addView(historyButtons);
-        page.addView(inputLine);
+        page.addView(terminalCard, terminalParams);
         setContentView(page);
 
-        appendTerminal("\u001b[36m[GhostLock] terminal ready\u001b[0m\r\n");
-        main.postDelayed(() -> {
-            if (Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                withService(() -> { });
-            }
-        }, 250L);
+        startTerminal();
     }
 
-    private boolean showHistory(int direction) {
-        if (history.isEmpty()) return false;
-        if (historyIndex >= history.size()) historyIndex = history.size();
-        int next = historyIndex + direction;
-        if (next < 0) next = 0;
-        if (next > history.size()) next = history.size();
-        historyIndex = next;
-        if (historyIndex == history.size()) command.setText("");
-        else command.setText(history.get(historyIndex));
-        command.setSelection(command.getText().length());
-        return true;
+    private void startTerminal() {
+        try {
+            commandFile = new File(getFilesDir(), "terminal-commands.txt");
+            if (commandFile.exists()) commandFile.delete();
+            commandFile.createNewFile();
+            String script = "trap '' INT; while IFS= read -r line; do printf '%s\\n' \"$line\" >> '" + commandFile.getAbsolutePath() + "'; done";
+            terminalSession = new TerminalSession(
+                    "/system/bin/sh", "/",
+                    new String[]{"/system/bin/sh", "-c", script},
+                    new String[]{"TERM=xterm-256color", "PATH=/system/bin:/system/xbin", "HOME=/data/local/tmp"},
+                    3000, sessionClient);
+            terminalView.attachSession(terminalSession);
+            appendTerminal("\u001b[36m[GhostLock] terminal ready\u001b[0m\r\n");
+            startCommandReader();
+            main.postDelayed(() -> {
+                if (Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                    withService(() -> { });
+                } else {
+                    appendPrompt();
+                }
+            }, 250L);
+        } catch (Throwable t) {
+            appendTerminal("\u001b[31mTerminal init failed: " + t + "\u001b[0m\r\n");
+        }
     }
 
-    private void submitCommand() {
-        String text = command.getText().toString().trim();
-        if (text.isEmpty()) return;
-        if (history.isEmpty() || !history.get(history.size() - 1).equals(text)) history.add(text);
-        historyIndex = history.size();
-        command.setText("");
-        withService(() -> runCommand(text));
+    private void startCommandReader() {
+        if (readingCommands) return;
+        readingCommands = true;
+        Thread t = new Thread(() -> {
+            long offset = 0;
+            StringBuilder line = new StringBuilder();
+            try (RandomAccessFile raf = new RandomAccessFile(commandFile, "r")) {
+                while (readingCommands) {
+                    long length = commandFile.length();
+                    if (length > offset) {
+                        raf.seek(offset);
+                        int b;
+                        while (offset < length && (b = raf.read()) != -1) {
+                            offset++;
+                            if (b == '\n') {
+                                String cmd = line.toString();
+                                line.setLength(0);
+                                withService(() -> sendTerminalInput(cmd));
+                            } else if (b != '\r') {
+                                line.append((char) b);
+                            }
+                        }
+                    } else {
+                        Thread.sleep(50L);
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }, "ghostlock-input");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void showKeyboard() {
+        terminalView.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(terminalView, InputMethodManager.SHOW_IMPLICIT);
     }
 
     private void withService(Runnable action) {
         try {
             if (!Shizuku.pingBinder()) {
-                show("Start Shizuku, then try again.");
+                appendTerminal("\u001b[31mStart Shizuku, then try again.\u001b[0m\r\n");
                 return;
             }
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
                 pendingAction = action;
                 Shizuku.requestPermission(REQUEST);
-                show("Allow GhostLock in the Shizuku prompt.");
+                appendTerminal("\u001b[33mAllow GhostLock in the Shizuku prompt.\u001b[0m\r\n");
                 return;
             }
             new Thread(() -> {
                 try {
-                    if (service == null) {
-                        appendTerminal("\u001b[36m[GhostLock] connecting to Shizuku shell\u001b[0m\r\n");
-                        connect();
-                        appendTerminal("\u001b[32m[GhostLock] Shizuku shell connected\u001b[0m\r\n");
+                    boolean fresh = service == null;
+                    if (fresh) connect();
+                    if (fresh) {
+                        restartTerminal();
+                        syncRunning();
                     }
-                    refreshPrompt();
-                    syncRunning();
                     action.run();
                 } catch (Throwable t) {
-                    show("Failed: " + t);
+                    appendTerminal("\u001b[31mFailed: " + t + "\u001b[0m\r\n");
                 }
             }, "ghostlock-action").start();
         } catch (Throwable t) {
-            show("Shizuku error: " + t);
+            appendTerminal("\u001b[31mShizuku error: " + t + "\u001b[0m\r\n");
         }
     }
 
     private void connect() throws Exception {
         ComponentName component = new ComponentName(this, GhostLockService.class);
-        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(4);
+        serviceArgs = new Shizuku.UserServiceArgs(component).daemon(true).processNameSuffix("shell").version(5);
         CountDownLatch connected = new CountDownLatch(1);
         AtomicReference<Throwable> bindError = new AtomicReference<>();
         connection = new ServiceConnection() {
@@ -370,17 +372,16 @@ public class ManagerActivity extends Activity {
             }
             if (poll.exit != 0) {
                 appendTerminal("\u001b[31m[GhostLock] exploit exited with status " + poll.exit + "\u001b[0m\r\n");
-                refreshPrompt();
                 return;
             }
             try {
                 String identity = service.run("__ghostlock_connect_root__");
                 appendTerminal(identity);
                 appendTerminal("\u001b[32m[GhostLock] root shell ready\u001b[0m\r\n");
+                restartTerminal();
             } catch (Throwable rootError) {
                 appendTerminal("\u001b[31m[GhostLock] root shell unavailable: " + rootError + "\u001b[0m\r\n");
             }
-            refreshPrompt();
         } catch (Throwable t) {
             appendTerminal("\u001b[31mGhostLock monitor failed: " + t + "\u001b[0m\r\n");
         } finally {
@@ -388,24 +389,63 @@ public class ManagerActivity extends Activity {
         }
     }
 
-    private void runCommand(String cmd) {
-        appendTerminal("\u001b[36m" + promptText.trim() + " " + cmd + "\u001b[0m\r\n");
-        try { appendTerminal(service.run(cmd)); }
-        catch (Throwable t) { appendTerminal("\u001b[31mCommand failed: " + t + "\u001b[0m\r\n"); }
+    private void sendTerminalInput(String line) {
+        try {
+            service.terminalWrite((line + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            appendTerminal("\u001b[31mInput failed: " + t + "\u001b[0m\r\n");
+        }
     }
 
-    private void refreshPrompt() {
+    private void restartTerminal() {
         try {
-            String uid = service.run("id -u").trim();
-            setPrompt("0".equals(uid) ? "# " : "$ ");
-        } catch (Throwable ignored) {
-            setPrompt("$ ");
+            String mode = service.terminalStart();
+            synchronized (pollLock) { terminalOffset = 0; }
+            setPrompt("root".equals(mode) ? "# " : "$ ");
+            startTerminalPoller();
+        } catch (Throwable t) {
+            appendTerminal("\u001b[31mTerminal failed: " + t + "\u001b[0m\r\n");
         }
+    }
+
+    private void startTerminalPoller() {
+        if (terminalPolling) return;
+        terminalPolling = true;
+        Thread t = new Thread(() -> {
+            while (terminalPolling) {
+                GhostLockService.Proxy s = service;
+                if (s == null) {
+                    try { Thread.sleep(100L); } catch (InterruptedException e) { return; }
+                    continue;
+                }
+                try {
+                    long offset;
+                    synchronized (pollLock) { offset = terminalOffset; }
+                    String delta = s.terminalPoll(offset);
+                    if (!delta.isEmpty()) {
+                        synchronized (pollLock) { terminalOffset = offset + delta.length(); }
+                        appendTerminal(delta);
+                    }
+                } catch (Throwable ignored) { }
+                try { Thread.sleep(60L); } catch (InterruptedException e) { return; }
+            }
+        }, "ghostlock-term-poll");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void setPrompt(String value) {
         promptText = value;
-        main.post(() -> prompt.setText(value));
+        main.post(() -> {
+            status.setText(value.trim());
+            status.setTextColor("0".equals(value.trim())
+                    ? Color.parseColor("#FF5252")
+                    : MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary, Color.parseColor("#4CAF50")));
+        });
+    }
+
+    private void appendPrompt() {
+        appendTerminal(promptText);
     }
 
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
@@ -422,7 +462,7 @@ public class ManagerActivity extends Activity {
         main.post(() -> {
             liveLog.append(text);
             if (liveLog.length() > 262144) liveLog.delete(0, liveLog.length() - 262144);
-            TerminalEmulator emulator = terminalSession.getEmulator();
+            TerminalEmulator emulator = terminalSession == null ? null : terminalSession.getEmulator();
             if (emulator != null) {
                 byte[] bytes = normalized.getBytes(StandardCharsets.UTF_8);
                 emulator.append(bytes, bytes.length);
@@ -430,8 +470,6 @@ public class ManagerActivity extends Activity {
             }
         });
     }
-
-    private void show(String text) { appendTerminal((text == null || text.isEmpty() ? "(no output)" : text) + "\r\n"); }
 
     @Override public void onResume() {
         super.onResume();
@@ -445,6 +483,8 @@ public class ManagerActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        readingCommands = false;
+        terminalPolling = false;
         Shizuku.removeRequestPermissionResultListener(permissionListener);
         if (bound && serviceArgs != null && connection != null) try { Shizuku.unbindUserService(serviceArgs, connection, false); } catch (Throwable ignored) { }
         if (terminalSession != null) terminalSession.finishIfRunning();

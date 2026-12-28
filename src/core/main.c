@@ -944,7 +944,7 @@ static void write_root_script(void) {
     "setprop debug.ghostlock 1 2>/dev/null; echo '[*] setprop='$?\n"
     "echo '[*] enforce='$(cat /sys/fs/selinux/enforce 2>/dev/null)\n"
     "echo '[*] sig_enforce='$(cat /sys/module/module/parameters/sig_enforce 2>/dev/null)\n"
-    "exec /system/bin/sh\n";
+    "PS1='# '; export PS1; exec /system/bin/sh -i\n";
   write(sfd, script, strlen(script));
   close(sfd);
 }

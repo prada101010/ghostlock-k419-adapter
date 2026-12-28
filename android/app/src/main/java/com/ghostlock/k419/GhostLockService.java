@@ -37,6 +37,9 @@ public class GhostLockService extends Binder {
     static final int TRANSACTION_start = 3;
     static final int TRANSACTION_poll = 4;
     static final int TRANSACTION_stop = 5;
+    static final int TRANSACTION_termStart = 6;
+    static final int TRANSACTION_termWrite = 7;
+    static final int TRANSACTION_termPoll = 8;
     static final int OK = 0;
     static final int ERR = 1;
     static final int CHUNK_SIZE = 64 * 1024;
@@ -54,6 +57,14 @@ public class GhostLockService extends Binder {
     private FileOutputStream streamFile;
     private final ShellSession shell = new ShellSession();
     private volatile RootSession rootShell;
+    private final Object termLock = new Object();
+    private final StringBuilder termBuf = new StringBuilder();
+    private Process termProcess;
+    private OutputStream termInput;
+    private RandomAccessFile termRootInput;
+    private InputStream termReader;
+    private long termGeneration;
+    private volatile String termMode = "";
 
     public GhostLockService() {
     }
@@ -132,6 +143,44 @@ public class GhostLockService extends Binder {
             data.enforceInterface(DESCRIPTOR);
             boolean killed = stopStream();
             return reply(reply, OK, killed ? "stopped" : "nothing running");
+        }
+
+        if (code == TRANSACTION_termStart) {
+            data.enforceInterface(DESCRIPTOR);
+            String mode;
+            try {
+                mode = startTerminal();
+            } catch (Throwable t) {
+                return reply(reply, ERR, "ghostlock: " + t);
+            }
+            return reply(reply, OK, mode);
+        }
+
+        if (code == TRANSACTION_termWrite) {
+            data.enforceInterface(DESCRIPTOR);
+            byte[] bytes = data.createByteArray();
+            try {
+                writeTerminal(bytes);
+            } catch (Throwable t) {
+                return reply(reply, ERR, "ghostlock: " + t);
+            }
+            return reply(reply, OK, "");
+        }
+
+        if (code == TRANSACTION_termPoll) {
+            data.enforceInterface(DESCRIPTOR);
+            long offset = data.readLong();
+            String delta;
+            synchronized (termLock) {
+                int len = termBuf.length();
+                if (offset < 0 || offset > len) offset = 0;
+                delta = termBuf.substring((int) offset);
+            }
+            if (reply != null) {
+                reply.writeNoException();
+                reply.writeString(delta);
+            }
+            return true;
         }
 
         return super.onTransact(code, data, reply, flags);
@@ -266,6 +315,83 @@ public class GhostLockService extends Binder {
             if (reader != null) try { reader.close(); } catch (Exception ignored) { }
             if (input != null) try { input.close(); } catch (Exception ignored) { }
             if (output != null) try { output.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    private String startTerminal() throws Exception {
+        final long gen;
+        final InputStream reader;
+        final boolean rootMode;
+        synchronized (termLock) {
+            closeTerminalLocked();
+            gen = ++termGeneration;
+            termBuf.setLength(0);
+            if (rootShell == null && new File(ROOT_READY).exists()) {
+                try { connectRootShell(1); } catch (Exception ignored) { }
+            }
+            if (rootShell != null) {
+                RandomAccessFile in = new RandomAccessFile(ROOT_IN, "rw");
+                RandomAccessFile out = new RandomAccessFile(ROOT_OUT, "rw");
+                termRootInput = in;
+                reader = new FileInputStream(out.getFD());
+                rootMode = true;
+            } else {
+                ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-i");
+                pb.redirectErrorStream(true);
+                pb.environment().put("PS1", "$ ");
+                termProcess = pb.start();
+                termInput = termProcess.getOutputStream();
+                reader = termProcess.getInputStream();
+                rootMode = false;
+            }
+            termReader = reader;
+            termMode = rootMode ? "root" : "shell";
+        }
+        Thread t = new Thread(() -> {
+            byte[] buf = new byte[4096];
+            try (InputStream in = reader) {
+                while (true) {
+                    int n = in.read(buf);
+                    if (n <= 0) break;
+                    String text = new String(buf, 0, n, "UTF-8");
+                    synchronized (termLock) {
+                        if (gen == termGeneration) termBuf.append(text);
+                    }
+                }
+            } catch (Exception ignored) { }
+        }, "ghostlock-term");
+        t.setDaemon(true);
+        t.start();
+        return termMode;
+    }
+
+    private void writeTerminal(byte[] bytes) throws Exception {
+        synchronized (termLock) {
+            if (termRootInput != null) {
+                termRootInput.write(bytes);
+            } else if (termInput != null) {
+                termInput.write(bytes);
+                termInput.flush();
+            } else {
+                throw new IllegalStateException("terminal not started");
+            }
+        }
+    }
+
+    private void closeTerminalLocked() {
+        termGeneration++;
+        if (termProcess != null) {
+            termProcess.destroyForcibly();
+            termProcess = null;
+        }
+        termInput = null;
+        if (termRootInput != null) {
+            try { termRootInput.close(); } catch (Exception ignored) { }
+            termRootInput = null;
+        }
+        if (termReader != null) {
+            try { termReader.close(); } catch (Exception ignored) { }
+            termReader = null;
         }
     }
 
@@ -451,6 +577,56 @@ public class GhostLockService extends Binder {
                 reply.readException();
                 reply.readInt();
                 return reply.readString();
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        String terminalStart() throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                remote.transact(TRANSACTION_termStart, data, reply, 0);
+                reply.readException();
+                int rc = reply.readInt();
+                String out = reply.readString();
+                if (rc != OK) throw new RemoteException(out == null ? "terminal error" : out);
+                return out == null ? "shell" : out;
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        void terminalWrite(byte[] bytes) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeByteArray(bytes);
+                remote.transact(TRANSACTION_termWrite, data, reply, 0);
+                reply.readException();
+                int rc = reply.readInt();
+                String out = reply.readString();
+                if (rc != OK) throw new RemoteException(out == null ? "terminal write failed" : out);
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        String terminalPoll(long offset) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                data.writeLong(offset);
+                remote.transact(TRANSACTION_termPoll, data, reply, 0);
+                reply.readException();
+                String out = reply.readString();
+                return out == null ? "" : out;
             } finally {
                 reply.recycle();
                 data.recycle();
