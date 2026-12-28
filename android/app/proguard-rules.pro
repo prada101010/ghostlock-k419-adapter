@@ -1,2 +1,4 @@
 -keep class com.ghostlock.k419.GhostLockService { public <init>(); *; }
 -keep class com.ghostlock.k419.ManagerActivity { *; }
+-keep class com.termux.terminal.** { *; }
+-keep class com.termux.view.** { *; }

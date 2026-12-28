@@ -41,6 +41,9 @@ public class GhostLockService extends Binder {
     static final int ERR = 1;
     static final int CHUNK_SIZE = 64 * 1024;
     static final String LOG_PATH = "/data/local/tmp/ghostlock-k419/last-run.log";
+    static final String ROOT_READY = "/data/local/tmp/.ghostlock_root.ready";
+    static final String ROOT_IN = "/data/local/tmp/.ghostlock_root.in";
+    static final String ROOT_OUT = "/data/local/tmp/.ghostlock_root.out";
 
     private final Object streamLock = new Object();
     private final StringBuilder streamBuf = new StringBuilder();
@@ -145,16 +148,19 @@ public class GhostLockService extends Binder {
 
     private String runCommand(String command) throws Exception {
         if ("__ghostlock_connect_root__".equals(command)) {
-            return connectRootShell();
+            return connectRootShell(40);
         }
         RootSession root = rootShell;
+        if (root == null && new File(ROOT_READY).exists()) {
+            try { connectRootShell(1); root = rootShell; } catch (Exception ignored) { }
+        }
         if (root != null) return root.run(command);
         return shell.run(command);
     }
 
-    private String connectRootShell() throws Exception {
+    private String connectRootShell(int attempts) throws Exception {
         Exception last = null;
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < attempts; i++) {
             RootSession root = rootShell;
             if (root != null) {
                 try {
@@ -166,12 +172,10 @@ public class GhostLockService extends Binder {
                 }
                 root.close();
                 rootShell = null;
-            } else if (new File("/data/local/tmp/.ghostlock_root.ready").exists()) {
+            } else if (new File(ROOT_READY).exists()) {
                 RootSession candidate = null;
                 try {
-                    candidate = new RootSession(
-                            "/data/local/tmp/.ghostlock_root.in",
-                            "/data/local/tmp/.ghostlock_root.out");
+                    candidate = new RootSession(ROOT_IN, ROOT_OUT);
                     String identity = candidate.run("id");
                     if (!identity.contains("uid=0(")) {
                         throw new IllegalStateException("root shell is not uid 0: " + identity.trim());
@@ -183,7 +187,7 @@ public class GhostLockService extends Binder {
                     if (candidate != null) candidate.close();
                 }
             }
-            Thread.sleep(250L);
+            if (i + 1 < attempts) Thread.sleep(250L);
         }
         throw last == null ? new IllegalStateException("root shell is unavailable") : last;
     }
